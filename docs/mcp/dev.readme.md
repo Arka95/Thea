@@ -8,6 +8,10 @@ processing handlers now also return structured results without removing CLI
 logging. `tools.walkdir.index_videos` provides the quiet indexing API used by both
 interfaces; `thea-index` retains its existing console summary.
 
+`src\itinerary\operations.py` owns the four itinerary adapters; their arguments
+are still parsed/dispatched by `main` and mirrored in the MCP tool signatures.
+See [itinerary internals](../itinerary/dev.readme.md).
+
 `src\cli\mcp.py` lazily imports the optional MCP v2 SDK, registers typed tools,
 and calls the same dispatcher. Root `mcp_server.py` and installed `thea-mcp`
 launch it. The CLI does not require the MCP extra. SDK input schemas validate

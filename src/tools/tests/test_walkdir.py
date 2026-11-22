@@ -276,6 +276,62 @@ def test_build_video_probe_false_skips_strategy(tmp_path, monkeypatch):
     assert v.width is None and v.height is None and v.fps is None
 
 
+@pytest.mark.parametrize(("probe", "geocode"), [(None, None), (None, False), (False, False)])
+def test_index_defaults_to_embedded_metadata_with_explicit_opt_out(
+    tmp_path, monkeypatch, probe, geocode
+):
+    """Persist embedded metadata and country by default, respecting explicit opt-outs."""
+    from unittest.mock import Mock
+
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"synthetic footage")
+    reader = Mock(return_value=_APPLE_PROBE)
+    monkeypatch.setattr(walkdir, "run_ffprobe", reader)
+    resolver = Mock()
+    resolver.country.return_value = "India"
+    monkeypatch.setattr(walkdir, "default_geocoder", Mock(return_value=resolver))
+    arguments = {}
+    if probe is not None:
+        arguments["probe"] = probe
+    if geocode is not None:
+        arguments["geocode"] = geocode
+    result = walkdir.index_videos(str(tmp_path), **arguments)
+    expected_probe = probe is None
+    assert result["scan"]["probe"] is expected_probe
+    record = result["samples"][0]
+    assert record["country"] == ("India" if geocode is None else None)
+    if geocode is None:
+        resolver.country.assert_called_once_with(17.2546, 78.6767)
+    else:
+        resolver.country.assert_not_called()
+    if expected_probe:
+        reader.assert_called_once_with(str(source))
+        assert record["creation_time"] == "2024-09-14T11:48:10+0530"
+        assert record["latitude"] == 17.2546
+        assert record["width"] == 3840
+    else:
+        reader.assert_not_called()
+        assert record["latitude"] is None and record["width"] is None
+        assert record["creation_time"]
+
+
+def test_index_automatically_fills_folder_locale_without_coordinate_inference(
+    tmp_path, monkeypatch
+):
+    folder = tmp_path / "2026 Ladakh"
+    folder.mkdir()
+    (folder / "clip.mp4").write_bytes(b"synthetic footage without GPS")
+    hit = PlaceHit(34.1, 77.5, "India", "region", "Ladakh")
+    monkeypatch.setattr(
+        "tools.catalogue.default_gazetteer",
+        lambda: SimpleNamespace(lookup=lambda name: hit if name == "ladakh" else None),
+    )
+    result = walkdir.index_videos(str(folder), probe=False, geocode=False)
+    record = result["samples"][0]
+    assert (record["country"], record["state"]) == ("India", "Ladakh")
+    assert record["latitude"] is None and record["longitude"] is None
+
+
 def test_walk_and_store_probe_populates_strategy_fields(tmp_path, monkeypatch):
     # a Pixel-named file plus generic ones; only the Pixel gets a location blob
     made = _make_tree(str(tmp_path), n_videos=4)

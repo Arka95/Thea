@@ -15,10 +15,11 @@ different, and some (Pixel) don't store a device tag at all:
     Pixel    -> filename prefix "PXL_"                           (only reliable signal)
     Other    -> generic make/model tag (LG, ...) or com.android.version + VID_ name
 
-    Location (all ISO-6709: "+lat+lon[+alt]/")
-    ------------------------------------------
+    Location
+    --------
     Apple    -> com.apple.quicktime.location.ISO6709  (+ .accuracy.horizontal, has altitude)
     Android  -> location / location-eng               (lat+lon only, "-eng" is a duplicate)
+    DJI      -> first valid subtitle GPS(lon, lat, satellites) when tags are unusable
 
 Each concern is a prioritised list of small strategy objects; the first that
 matches wins. :func:`populate_video` runs them plus the resolution/fps/date
@@ -40,7 +41,7 @@ from typing import Any, Dict, List, Optional
 
 @dataclass
 class ProbeContext:
-    """Normalised view over one ffprobe result."""
+    """Normalised metadata and optional pre-read subtitle telemetry."""
 
     path: str
     filename: str
@@ -50,6 +51,7 @@ class ProbeContext:
     video_stream: Dict[str, Any]  # first video stream (or {})
     format: Dict[str, Any]  # format section
     _ftags_lower: Dict[str, str]
+    subtitle_text: str | None = None
 
     def ftag(self, key: str) -> Optional[str]:
         """Case-insensitive lookup of a format-level tag."""
@@ -66,7 +68,9 @@ class ProbeContext:
         return [e.lower() for e in self.stream_encoders]
 
 
-def build_context(probe_json: Dict[str, Any], path: str) -> ProbeContext:
+def build_context(
+    probe_json: Dict[str, Any], path: str, subtitle_text: str | None = None
+) -> ProbeContext:
     fmt = probe_json.get("format") or {}
     ftags = dict(fmt.get("tags") or {})
     streams = probe_json.get("streams") or []
@@ -94,6 +98,7 @@ def build_context(probe_json: Dict[str, Any], path: str) -> ProbeContext:
         video_stream=vstream,
         format=fmt,
         _ftags_lower={k.lower(): v for k, v in ftags.items()},
+        subtitle_text=subtitle_text,
     )
 
 
@@ -306,23 +311,48 @@ class AndroidLocationStrategy(LocationStrategy):
     name = "android"
 
     def extract(self, ctx: ProbeContext) -> Optional[LocationInfo]:
-        raw = ctx.ftag("location") or ctx.ftag("location-eng")
-        parsed = parse_iso6709(raw)
-        if not parsed:
+        for key in ("location", "location-eng"):
+            raw = ctx.ftag(key)
+            parsed = parse_iso6709(raw)
+            if parsed is not None:
+                return LocationInfo(
+                    latitude=parsed["latitude"],
+                    longitude=parsed["longitude"],
+                    altitude=parsed["altitude"],
+                    raw=raw,
+                    source="android",
+                )
+        return None
+
+
+class DJISubtitleLocationStrategy(LocationStrategy):
+    """Select the first usable GPS(longitude, latitude, satellites) subtitle entry."""
+
+    name = "dji:subtitle"
+
+    def extract(self, ctx: ProbeContext) -> LocationInfo | None:
+        if not ctx.subtitle_text or detect_device(ctx).device != "DJI":
             return None
-        return LocationInfo(
-            latitude=parsed["latitude"],
-            longitude=parsed["longitude"],
-            altitude=parsed["altitude"],
-            raw=raw,
-            source="android",
-        )
+        for longitude, latitude in re.findall(
+            r"\bGPS\s*\(\s*([^,\n)]+),\s*([^,\n)]+),[^)\n]*\)",
+            ctx.subtitle_text,
+            re.IGNORECASE,
+        ):
+            try:
+                raw = f"{float(latitude):+.8f}{float(longitude):+.8f}/"
+            except ValueError:
+                continue
+            parsed = parse_iso6709(raw)
+            if parsed is not None:
+                return LocationInfo(**parsed, raw=raw, source=self.name)
+        return None
 
 
-# Apple first (richer: altitude + accuracy), then the generic Android tag.
+# Tag-based positions take precedence over subtitle telemetry.
 LOCATION_STRATEGIES: List[LocationStrategy] = [
     AppleLocationStrategy(),
     AndroidLocationStrategy(),
+    DJISubtitleLocationStrategy(),
 ]
 
 
@@ -356,7 +386,7 @@ class PathLocationStrategy(LocationStrategy):
                             latitude=hit.latitude,
                             longitude=hit.longitude,
                             country=hit.country,
-                            state=hit.matched.title() if hit.kind == "state" else None,
+                            state=hit.matched.title() if hit.kind in {"state", "region"} else None,
                             source=f"path:{hit.kind}:{hit.matched}",
                         )
         return None
@@ -425,7 +455,13 @@ def extract_creation_time(ctx: ProbeContext) -> Optional[str]:
 # --------------------------------------------------------------------------- #
 
 
-def populate_video(video, probe_json: Dict[str, Any], geocoder=None, place_gazetteer=None) -> None:
+def populate_video(
+    video,
+    probe_json: Dict[str, Any],
+    geocoder=None,
+    place_gazetteer=None,
+    subtitle_text: str | None = None,
+) -> None:
     """Apply every strategy and write the results onto ``video`` in place.
 
     If a ``geocoder`` (a :class:`tools.geocoding.Geocoder`) is supplied and the
@@ -435,7 +471,7 @@ def populate_video(video, probe_json: Dict[str, Any], geocoder=None, place_gazet
     country/state name in the folder path. Only selected organizing fields are
     copied onto the video; technical metadata and probe tags are ignored.
     """
-    ctx = build_context(probe_json, video.path)
+    ctx = build_context(probe_json, video.path, subtitle_text)
 
     dev = detect_device(ctx)
     video.device = dev.device
@@ -521,3 +557,54 @@ def run_ffprobe(path: str, timeout: int = 60) -> Optional[Dict[str, Any]]:
         return json.loads(out.stdout)
     except Exception:
         return None
+
+
+def read_dji_subtitles(path: str, probe_json: dict[str, Any], timeout: int = 60) -> str | None:
+    """Read DJI subtitles only when embedded location tags are unusable.
+
+    Only the embedded subtitle stream is decoded. Missing telemetry, extraction
+    failures and timeouts leave location unresolved for the ordinary folder fallback.
+    """
+    import subprocess
+
+    from utils.ffmpeg import get_ffmpeg_exe
+
+    ctx = build_context(probe_json, path)
+    if detect_device(ctx).device != "DJI" or extract_location(ctx).latitude is not None:
+        return None
+    stream = next(
+        (
+            item
+            for item in (probe_json.get("streams") or [])
+            if item.get("codec_type") == "subtitle"
+            and "dji.subtitle" in ((item.get("tags") or {}).get("handler_name") or "").lower()
+            and "index" in item
+        ),
+        None,
+    )
+    if stream is None:
+        return None
+    try:
+        result = subprocess.run(
+            [
+                get_ffmpeg_exe(),
+                "-v",
+                "error",
+                "-i",
+                path,
+                "-map",
+                f"0:{stream['index']}",
+                "-f",
+                "srt",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None

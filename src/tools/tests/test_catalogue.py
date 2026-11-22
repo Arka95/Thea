@@ -10,6 +10,7 @@ import pytest
 from tools.catalogue import (
     enrich_locale,
     import_catalogues,
+    indexed_videos,
     merge_video,
     migrate_catalogue,
     save_description,
@@ -43,6 +44,48 @@ _KEPT_COLUMNS = {
     "fps",
     "duration_sec",
 }
+
+
+def test_indexed_lookup_reads_only_requested_file_or_directory(catalogue_path, tmp_path):
+    """Match literal directory prefixes and reuse stored metadata through read-only queries."""
+    root = tmp_path / "trip_%"
+    records = [
+        Video(
+            path=str(root / "one.mp4"),
+            name="one.mp4",
+            content_hash="one",
+            creation_time="2026-09-03T08:00:00+05:30",
+            latitude=34.15,
+            longitude=77.58,
+        ),
+        Video(path=str(root / "nested" / "two.mp4"), name="two.mp4", content_hash="two"),
+        Video(
+            path=str(tmp_path / "trip_%-other" / "three.mp4"),
+            name="three.mp4",
+            content_hash="other",
+        ),
+        Video(path=str(tmp_path / "trip_X" / "four.mp4"), name="four.mp4", content_hash="wildcard"),
+    ]
+    with SQLiteStore(str(catalogue_path)) as store:
+        for video in records:
+            store.save(video)
+    before = catalogue_path.read_bytes()
+    assert indexed_videos(str(root / "ONE.MP4")) == [records[0]]
+    assert {video.content_hash for video in indexed_videos(str(root), recursive=True)} == {
+        "one",
+        "two",
+    }
+    assert catalogue_path.read_bytes() == before
+    with pytest.raises(LookupError, match="directory is not indexed.*Run thea index"):
+        indexed_videos(str(root / "missing"), recursive=True)
+
+
+def test_missing_indexed_lookup_does_not_create_catalogue(catalogue_path, tmp_path):
+    """Report the explicit indexing prerequisite without creating an empty database."""
+    assert not catalogue_path.exists()
+    with pytest.raises(LookupError, match="not indexed.*--probe"):
+        indexed_videos(str(tmp_path / "unindexed.mp4"))
+    assert not catalogue_path.exists()
 
 
 def test_migration_prunes_legacy_columns_preserves_records_and_consolidates_times(catalogue_path):
@@ -216,6 +259,35 @@ def test_tags_are_searchable_and_survive_caption_saves(catalogue_path):
     assert result["total"] == 1
     assert result["results"][0]["tags"] == ["Tawang Monastery"]
     assert set(result["results"][0]) == _KEPT_COLUMNS | {"score", "exists"}
+
+
+@pytest.mark.parametrize("existing_catalogue", [False, True])
+def test_description_save_requires_existing_video(catalogue_path, existing_catalogue):
+    """Reject missing identities without creating a catalogue or inserting video records."""
+    if existing_catalogue:
+        with SQLiteStore(str(catalogue_path)) as store:
+            store.save(Video(path="other.mp4", name="other.mp4", content_hash="other"))
+    with pytest.raises(LookupError, match="not indexed"):
+        save_description(Video(path="new.mp4", name="new.mp4", content_hash="new"), "A scene.")
+    assert catalogue_path.exists() is existing_catalogue
+    if existing_catalogue:
+        with SQLiteStore(str(catalogue_path)) as store:
+            assert [row["content_hash"] for row in store.all("videos")] == ["other"]
+
+
+def test_description_save_preserves_current_indexed_metadata(catalogue_path):
+    """Update only the caption when the caller holds stale metadata for an indexed video."""
+    original = Video(
+        path="clip.mp4", name="clip.mp4", content_hash="clip", country="India", tags=["current"]
+    )
+    with SQLiteStore(str(catalogue_path)) as store:
+        store.save(original)
+    stale = Video(
+        path="clip.mp4", name="clip.mp4", content_hash="clip", country="Stale", tags=["old"]
+    )
+    save_description(stale, "A courtyard.")
+    with SQLiteStore(str(catalogue_path)) as store:
+        assert store.get("videos", "clip") == {**original.to_dict(), "description": "A courtyard."}
 
 
 @pytest.mark.parametrize("probe", [False, True])

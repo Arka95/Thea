@@ -38,7 +38,7 @@ from tools.geocoding import default_gazetteer, default_geocoder
 from tools.models.video import Video, compute_content_hash
 from tools.storage.interfaces import IStore
 from tools.storage.sqlite_store import SQLiteStore
-from tools.video_meta_strategy import populate_video, run_ffprobe
+from tools.video_meta_strategy import populate_video, read_dji_subtitles, run_ffprobe
 from utils.settings import get_catalogue_path
 
 VIDEO_EXTENSIONS = {
@@ -198,7 +198,13 @@ def build_video(
     if probe:
         probe_json = run_ffprobe(path)
         if probe_json:
-            populate_video(video, probe_json, geocoder=geocoder, place_gazetteer=place_gazetteer)
+            populate_video(
+                video,
+                probe_json,
+                geocoder=geocoder,
+                place_gazetteer=place_gazetteer,
+                subtitle_text=read_dji_subtitles(path, probe_json),
+            )
 
     if store is not None:
         video = merge_video(store.get("videos", video.content_hash), video)
@@ -274,8 +280,7 @@ def walk_and_store(
                 directory["skipped"] += 1
                 files.append({"path": p, "status": "skipped"})
             continue
-        if place_gazetteer is not None:
-            video = enrich_locale(video, place_gazetteer)
+        video = enrich_locale(video, place_gazetteer)
         store.save(video)
         saved += 1
         if report is not None:
@@ -314,8 +319,18 @@ def add_index_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--report-path", help="Write a new JSON audit with every discovered path and outcome."
     )
-    parser.add_argument("--probe", action="store_true", help="Read embedded metadata with ffprobe.")
-    parser.add_argument("--geocode", action="store_true", help="Resolve GPS to country offline.")
+    parser.add_argument(
+        "--probe",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Read embedded metadata with ffprobe (default: enabled; skip with --no-probe).",
+    )
+    parser.add_argument(
+        "--geocode",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Resolve GPS to country offline (default: enabled; skip with --no-geocode).",
+    )
     parser.add_argument(
         "--infer-loc", action="store_true", help="Infer missing GPS from folder names."
     )
@@ -324,8 +339,8 @@ def add_index_arguments(parser: argparse.ArgumentParser) -> None:
 def index_videos(
     root: str,
     limit: int | None = None,
-    probe: bool = False,
-    geocode: bool = False,
+    probe: bool = True,
+    geocode: bool = True,
     infer_loc: bool = False,
     report_path: str | None = None,
 ) -> dict:

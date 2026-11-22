@@ -2,7 +2,7 @@
 
 Thea extracts stable stock-footage clips using OpenCV motion analysis and FFmpeg.
 It also indexes video metadata, merges compatible clips, crops/pans footage, and
-provides optional sampled-frame captioning. All operations are available through
+provides optional sampled-frame captioning and structured itineraries. All operations are available through
 the CLI and the [Thea MCP server](docs/mcp/README.md).
 
 ## Setup
@@ -20,7 +20,7 @@ wheel deployment: runtime configuration remains under the repository's `config`.
 
 ## Usage
 
-Both processing/index CLI entry points and all fourteen `thea` subcommands are listed below.
+Both processing/index CLI entry points and all eighteen `thea` subcommands are listed below.
 `PATH` accepts a video file or directory for `downscale`, `analyze`, `slice`,
 and `pipeline`. These four commands accept `--preset NAME` (default:
 `cinematic`) and `--config FILE` (overrides the preset).
@@ -38,7 +38,11 @@ and `pipeline`. These four commands accept `--preset NAME` (default:
 | `thea ratiocrop PATH RATIOX RATIOY` | Center the largest exact aspect-ratio crop | `--output-path FILE` |
 | `thea pan PATH` | Move a crop; defaults to 9:16, full source duration, left-to-right | `--resolutionx`, `--resolutiony`, `--ratiox`, `--ratioy`, `--startx`, `--starty`, `--endx`, `--endy`, `--duration`, `--output-path` |
 | `thea caption PATH --model MODEL` | Caption a file/directory and save descriptions in the catalogue | Endpoint, sampling, output and context options below |
-| `thea index [ROOT] [LIMIT]` / `thea-index [ROOT] [LIMIT]` | Recursively update the configured video catalogue | `--report-path NEW.json`, `--probe`, `--geocode`, `--infer-loc` |
+| `thea extractitinerary PATH --model MODEL` | Extract a text-based itinerary document into validated JSON | `--start-date`, `--timezone`, `--output-path`; [itinerary guide](docs/itinerary/README.md) |
+| `thea exportitinerary PATH` | Format itinerary JSON as printable HTML | `--output-path`; no inference |
+| `thea enrichitinerary PATH --model MODEL` | Add separate sourced web suggestions to itinerary JSON | `--browser-mcp-config`, `--output-path`; Playwright MCP browser search |
+| `thea matchitinerary PATH --itinerary JSON` | Match indexed video time/coordinates to planned context | `--capture-timezone`; requires prior indexing |
+| `thea index [ROOT] [LIMIT]` / `thea-index [ROOT] [LIMIT]` | Recursively index files and embedded video metadata | `--report-path NEW.json`, `--no-probe`, `--geocode`, `--infer-loc` |
 | `thea importindex DB [DB ...]` | Merge legacy catalogues without modifying source databases | Destination is always configured `data_dir\video-index.sqlite3` |
 | `thea search QUERY` | Rank video paths using descriptions and locale/device/path metadata | `--limit N` (default: 20; maximum: 100) |
 
@@ -53,7 +57,9 @@ Options: `--base-url` (default `http://localhost:1234/v1`),
 `--contact-sheet` (explicitly retain a new JPEG; default sheets are auto-cleaned),
 `--sampling-video`, `--sample-count` (12), `--frame-width` (176),
 `--frame-height` (144), `--columns` (4), `--location-in-metadata`,
-`--timestamp-in-metadata`, and `--context`. Credentials are read from the named
+`--timestamp-in-metadata`, `--context`, optional `--itinerary JSON`, and
+`--capture-timezone`. Itinerary context requires a unique date/time/GPS match;
+see [itineraries](docs/itinerary/README.md). Credentials are read from the named
 environment variable, not passed as CLI secrets.
 Indexed country/state automatically enrich the prompt; folder-derived locale
 remains approximate. Successful captions populate `videos.description`.
@@ -71,8 +77,9 @@ option is intentionally removed to prevent scattered stores. Reindexing
 preserves descriptions and absent metadata for unchanged content. Results separate this scan's discovered,
 saved, skipped and duplicate paths from the whole database's distinct contents.
 `--report-path` exports all discovered paths, outcomes and per-folder counts
-without overwriting an existing report. `--geocode` and `--infer-loc` imply
-`--probe`; see [indexing](docs/tools/README.md) for audit and location behavior.
+without overwriting an existing report. Embedded metadata probing is enabled by
+default; `--no-probe` skips it. `--geocode` and `--infer-loc` require probing;
+see [indexing](docs/tools/README.md) for audit and location behavior.
 The lean catalogue stores one `creation_time` (embedded recording time first,
 filesystem creation time fallback), user-managed array `tags`, and only selected
 organizing metadata. Retired technical columns are migrated away automatically;
@@ -114,7 +121,7 @@ available. Other commands retain their existing human-readable logs.
 
 ## MCP
 
-The root `mcp_server.py` launcher and `thea-mcp` entry point serve all fourteen
+The root `mcp_server.py` launcher and `thea-mcp` entry point serve all eighteen
 commands as identically named MCP tools over stdio. Install the optional
 `mcp` extra into the selected environment; see [MCP setup and examples](docs/mcp/README.md).
 The checked-in `.vscode\mcp.json` includes a `thea` connection; existing external
@@ -135,6 +142,7 @@ connections are unchanged. Usage guidance lives in
 | [Crop and pan](docs/cropandpan/README.md) | [Development](docs/cropandpan/dev.readme.md) | Validated crop, ratio fitting, and linear panning |
 | [Video catalogue](docs/tools/README.md) | [Development](docs/tools/dev.readme.md) | Metadata, storage, search, geocoding, and indexing |
 | [Sampled captioner](docs/sampled_captioner/README.md) | [Development](docs/sampled_captioner/dev.readme.md) | Contact-sheet sampling and optional vision backend |
+| [Itineraries](docs/itinerary/README.md) | [Development](docs/itinerary/dev.readme.md) | Text-document extraction, modular HTML, sourced enrichment and caption context matching |
 | [MCP commands](docs/mcp/README.md) | [Development](docs/mcp/dev.readme.md) | Stdio server, matching CLI tools, structured results, and client configuration |
 | [Shared utilities](docs/utils/README.md) | [Development](docs/utils/dev.readme.md) | Paths, configuration, FFmpeg discovery, logging, and metrics |
 | [Agent tooling](docs/agents/README.md) | [Agent instructions](AGENTS.md) | Instruction precedence, skills, prompts, and external MCP clients |

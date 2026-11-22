@@ -25,6 +25,7 @@ Usage:
 
 import json
 import logging
+import math
 import os
 from pathlib import Path
 
@@ -150,6 +151,14 @@ def get_downsampled_path(video_path: str, data_dir: str, lossless: bool = False)
 def get_catalogue_path() -> str:
     """Resolve the single video index independently of the source video's path."""
     return os.path.join(resolve_data_dir(str(PROJECT_ROOT)), VIDEO_INDEX_DB)
+
+
+def get_location_accuracy_offset() -> float:
+    """Return the itinerary matching radius in kilometres from merged settings."""
+    value = _load_raw_settings().get("location_accuracy_offset", 10.0)
+    if type(value) not in (int, float) or not (math.isfinite(value) and value > 0):
+        raise ValueError("location_accuracy_offset must be a positive finite kilometre radius.")
+    return float(value)
 
 
 def get_sliced_dir(data_dir: str) -> str:

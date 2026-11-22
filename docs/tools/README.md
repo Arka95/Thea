@@ -6,7 +6,7 @@ Index source videos without altering them, including offline country lookup and
 approximate folder-inferred locations:
 
 ```powershell
-thea index "E:\2026 USA" --report-path "E:\Thea\scan_2026.json" --geocode --infer-loc
+thea index "E:\2026 USA" --report-path "E:\Thea\scan_2026.json" --infer-loc
 ```
 
 `thea index` and `thea-index` expose the same arguments; MCP tool `index` uses
@@ -16,12 +16,19 @@ thea index "E:\2026 USA" --report-path "E:\Thea\scan_2026.json" --geocode --infe
 
 Every catalogue operation uses configured **`data_dir\video-index.sqlite3`**;
 there is no per-command database override or ephemeral production catalogue.
-The optional positional `LIMIT` still works. `--geocode` and
-`--infer-loc` enable metadata probing automatically; `--probe` enables probing
-alone. Zero-coordinate placeholders, out-of-range GPS and malformed location
+The optional positional `LIMIT` still works. Embedded metadata probing and offline
+GPS-to-country lookup are enabled by default in CLI, MCP and `index_videos`.
+Use `--no-geocode` (MCP/Python `geocode=False`) to disable country lookup.
+To skip probing too, pass both `--no-probe --no-geocode` (MCP/Python
+`probe=False, geocode=False`) and leave `infer_loc` disabled.
+Geocoding and `--infer-loc` require probing and enable it even with a probe opt-out.
+Zero-coordinate placeholders, out-of-range GPS and malformed location
 tags are ignored, allowing folder inference when available. Valid embedded GPS
 takes precedence over inferred locations. Records are deduplicated by content
 hash, so duplicate copies retain one catalogue path.
+For DJI videos with missing or unusable location tags, indexing checks the
+embedded `DJI.Subtitle` stream and takes its first valid GPS position before
+folder inference. Unavailable, zero and out-of-range positions are skipped.
 Offline country lookup uses nearest-city data, so results near borders and
 folder-inferred locations are approximate.
 
@@ -37,11 +44,20 @@ even when present in probe output.
 do not populate it. Reindexing and captioning preserve existing tags.
 
 Only `creation_time` is stored: embedded recording time takes precedence over
-filesystem creation time. `--probe` reads embedded timestamps from format or
-video-stream tags; without probing, an existing recording time is retained,
+filesystem creation time. Default probing reads embedded timestamps from format or
+video-stream tags. If probing is disabled or yields no recording time, an existing recording time is retained,
 otherwise filesystem creation time is stored as UTC ISO 8601. Filesystem
 modification time is never used. Embedded timezone text is preserved; filesystem
 creation time may reset when a file is copied.
+
+The probe runner first looks for `ffprobe` on PATH, then tries the existing
+`static_ffmpeg` integration. If probing is unavailable or fails, indexing still
+saves basic file metadata and preserves previously indexed values. Missing GPS
+stays empty unless `--infer-loc` explicitly enables approximate folder coordinates.
+Missing country/state names automatically fall back to recognized country, state
+or named subregion phrases in the folder path, including names such as Ladakh.
+This name-only fallback preserves GPS fields and does not override conflicting
+indexed country names.
 
 Writable catalogue operations automatically migrate the canonical schema in one
 transaction, removing the retired columns while preserving retained values,

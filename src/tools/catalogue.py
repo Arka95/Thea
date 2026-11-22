@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -118,6 +119,49 @@ def open_catalogue() -> SQLiteStore:
     return SQLiteStore(get_catalogue_path())
 
 
+def indexed_videos(path: str, *, recursive: bool = False) -> list[Video]:
+    """Read an indexed file or directory's video records from the canonical SQLite store.
+
+    Directory selection uses a separator-bounded path prefix. A read-only
+    connection preserves the catalogue and reports missing records before work starts.
+    """
+    index_root = Path(os.path.abspath(os.path.expanduser(path)))
+    target = str(index_root).replace("\\", "/")
+    if not recursive:
+        index_root = index_root.parent
+    missing = (
+        f"Video {'directory' if recursive else 'file'} is not indexed in the database: {path}. "
+        f'Run thea index "{index_root}" --probe before captioning or itinerary video operations.'
+    )
+    db = Path(get_catalogue_path())
+    if not db.is_file():
+        raise LookupError(missing)
+    if recursive:
+        prefix = target.rstrip("/") + "/"
+        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        condition, value = "LIKE ? ESCAPE '\\'", escaped + "%"
+    else:
+        condition, value = "= ? COLLATE NOCASE", target
+    with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as connection:
+        connection.row_factory = sqlite3.Row
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(videos)")}
+        if not columns:
+            raise LookupError(missing)
+        if not set(Video.__dataclass_fields__) <= columns or columns & _RETIRED_FIELDS:
+            raise ValueError("Catalogue schema needs migration; run index or importindex first.")
+        rows = connection.execute(
+            f"SELECT {','.join(Video.__dataclass_fields__)} FROM videos "
+            f"WHERE replace(path, char(92), '/') {condition} ORDER BY path",
+            (value,),
+        ).fetchall()
+    if not rows:
+        raise LookupError(missing)
+    videos = [Video.from_dict(dict(row)) for row in rows]
+    if any(not video.content_hash for video in videos):
+        raise ValueError("Indexed video identity is incomplete; run index --probe first.")
+    return videos
+
+
 def merge_video(existing: dict | None, incoming: Video) -> Video:
     """Retain stored enrichment when a fresh filesystem/probe field is absent."""
     values = dict(existing or {})
@@ -163,14 +207,30 @@ def enrich_locale(video: Video, gazetteer=None) -> Video:
 
 
 def save_description(video: Video, description: str) -> dict:
-    """Persist a successful caption without replacing unrelated indexed metadata."""
+    """Update an existing video's description while preserving its indexed metadata.
+
+    The guarded update requires the same stored identity and path at save time,
+    keeping caption persistence separate from indexing and concurrent metadata edits.
+    """
     if not description.strip():
         raise ValueError("Description must not be empty.")
     db = get_catalogue_path()
-    with open_catalogue() as store:
-        merged = merge_video(store.get("videos", video.content_hash), video)
-        merged.description = description.strip()
-        store.save(merged)
+    missing = "Video is not indexed in the database; run index before saving a description."
+    if not Path(db).is_file():
+        raise LookupError(missing)
+    with closing(
+        sqlite3.connect(f"{Path(db).resolve().as_uri()}?mode=rw", uri=True)
+    ) as connection, connection:
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='videos'"
+        ).fetchone():
+            raise LookupError(missing)
+        updated = connection.execute(
+            "UPDATE videos SET description=? WHERE content_hash=? AND path=?",
+            (description.strip(), video.content_hash, video.path),
+        )
+        if updated.rowcount != 1:
+            raise LookupError(missing)
     return {"db": db, "content_hash": video.content_hash}
 
 

@@ -72,6 +72,67 @@ def test_prompt_requests_only_missing_metadata():
     assert "Capture time is missing" in prompt
 
 
+@pytest.mark.parametrize("matched", [False, True])
+def test_caption_uses_only_unique_itinerary_matches(tmp_path, monkeypatch, matched):
+    """Expose planned context only after a unique recording metadata match."""
+    from datetime import datetime
+
+    from itinerary import Itinerary, ItineraryDay
+    from itinerary.matching import MediaCapture
+
+    itinerary = Itinerary(
+        timezone="Asia/Kolkata",
+        days=[
+            ItineraryDay(
+                date="2026-09-03",
+                morning="Market walk",
+                summary="Explore the old town",
+                extra_details={"Access": "Steep steps"},
+                location_base_name="Leh",
+                location_base_coordinates=(34.15, 77.58),
+            )
+        ],
+    )
+    source, sheet = tmp_path / "source.mp4", tmp_path / "sheet.jpg"
+    capture = MediaCapture(
+        datetime.fromisoformat("2026-09-03T08:00:00+05:30"),
+        (34.15, 77.58) if matched else None,
+    )
+    monkeypatch.setattr(MediaCapture, "from_video", Mock(return_value=capture))
+    monkeypatch.setattr(
+        "sampled_captioner.captioner.create_contact_sheet",
+        Mock(return_value=SampledContactSheet(str(source), None, (1,), 2, 176, 144, 0)),
+    )
+    backend = Mock(model="vision")
+    backend.caption.return_value = "A market."
+    result = SampledCaptioner(backend).caption_video(str(source), str(sheet), itinerary=itinerary)
+    prompt = backend.caption.call_args.args[1]
+    assert ("Market walk" in prompt) is matched
+    assert ("Explore the old town" in prompt) is matched
+    assert ("Steep steps" in prompt) is matched
+    assert result.itinerary_match["status"] == ("matched" if matched else "missing_metadata")
+
+
+def test_core_itinerary_caption_requires_indexed_video_before_sampling(tmp_path, monkeypatch):
+    """Reject missing catalogue records before a direct Python caller samples any frames."""
+    from itinerary import Itinerary
+
+    monkeypatch.setattr(
+        "tools.catalogue.get_catalogue_path", lambda: str(tmp_path / "missing.sqlite3")
+    )
+    sample = Mock()
+    monkeypatch.setattr("sampled_captioner.captioner.create_contact_sheet", sample)
+    backend = Mock(model="vision")
+    with pytest.raises(LookupError, match="not indexed.*Run thea index"):
+        SampledCaptioner(backend).caption_video(
+            str(tmp_path / "source.mp4"),
+            str(tmp_path / "sheet.jpg"),
+            itinerary=Itinerary(),
+        )
+    sample.assert_not_called()
+    backend.caption.assert_not_called()
+
+
 class _FakeResponse:
     def __enter__(self):
         return self
@@ -102,7 +163,8 @@ def test_openai_backend_sends_low_detail_image_and_normalizes_caption(tmp_path):
 
 @pytest.mark.parametrize("keep", [False, True])
 @pytest.mark.parametrize("failure", [None, "sampling", "inference"])
-def test_captioner_owns_contact_sheet_cleanup(tmp_path, monkeypatch, keep, failure):
+def test_captioner_owns_contact_sheet_cleanup(tmp_path, monkeypatch, caplog, keep, failure):
+    caplog.set_level("INFO", logger="thea")
     source, sheet, unrelated = (
         tmp_path / name for name in ("source.mp4", "sheet.jpg", "other.jpg")
     )
@@ -140,6 +202,10 @@ def test_captioner_owns_contact_sheet_cleanup(tmp_path, monkeypatch, keep, failu
     assert sheet.exists() is keep
     assert source.read_bytes() == b"source video"
     assert unrelated.read_bytes() == b"unrelated image"
+    assert (
+        "No itinerary reference provided, captions will be done normally "
+        "without itinerary enrichment."
+    ) in caplog.messages
 
 
 def test_captioner_never_deletes_or_overwrites_existing_images(tmp_path, monkeypatch):

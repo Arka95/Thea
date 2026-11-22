@@ -43,6 +43,19 @@ Existing descriptions survive inference failures; explicit contact-sheet and
 sampling-video paths are single-file options only.
 No automatic JPEG remains after an ordinary caption attempt.
 
+Optional `--itinerary JSON` supplies a saved [structured itinerary](../itinerary/README.md).
+The core captioner checks indexed recording time/coordinates, itinerary date/timezone
+and a configurable 10 km radius before adding planned context. Ambiguous or
+incomplete matches supply no itinerary prompt context; results report
+`itinerary_match`. Recommendations never become factual caption context.
+`--capture-timezone` explicitly resolves naive recording timestamps.
+Direct Python callers can pass an `Itinerary` to `caption_video(itinerary=...)`.
+Media must already be indexed; absent SQLite records raise an error directing
+the caller to run `thea index DIRECTORY --probe`. That command explicitly
+catalogues the videos and extracts available recording metadata. With an
+itinerary, directory captioning selects only indexed video records and reuses
+their stored metadata. See [matching requirements](../itinerary/README.md#matching-requirements).
+
 ## Python API
 
 ```python

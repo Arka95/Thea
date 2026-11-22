@@ -155,6 +155,7 @@ class OfflinePlaceGazetteer(PlaceGazetteer):
         self._loaded = False
         self._countries: Dict[str, PlaceHit] = {}
         self._states: Dict[str, PlaceHit] = {}
+        self._regions: dict[str, PlaceHit] = {}
 
     def _ensure_loaded(self) -> bool:
         if self._loaded:
@@ -171,6 +172,7 @@ class OfflinePlaceGazetteer(PlaceGazetteer):
         path = os.path.join(os.path.dirname(reverse_geocoder.__file__), "rg_cities1000.csv")
         cc_acc: Dict[str, list] = {}
         state_acc: Dict[str, list] = {}
+        region_acc: dict[str, list] = {}
         try:
             with open(path, encoding="utf-8") as handle:
                 for row in csv.DictReader(handle):
@@ -185,18 +187,20 @@ class OfflinePlaceGazetteer(PlaceGazetteer):
                         acc[0] += lat
                         acc[1] += lon
                         acc[2] += 1
-                    admin1 = (row.get("admin1") or "").strip().lower()
-                    if len(admin1) >= self._MIN_KEY_LEN and any(c.isalpha() for c in admin1):
-                        acc = state_acc.setdefault(admin1, [0.0, 0.0, 0, {}])
-                        acc[0] += lat
-                        acc[1] += lon
-                        acc[2] += 1
-                        acc[3][cc] = acc[3].get(cc, 0) + 1
+                    for column, places in (("admin1", state_acc), ("admin2", region_acc)):
+                        name = (row.get(column) or "").strip().lower()
+                        if len(name) >= self._MIN_KEY_LEN and any(c.isalpha() for c in name):
+                            acc = places.setdefault(name, [0.0, 0.0, 0, {}])
+                            acc[0] += lat
+                            acc[1] += lon
+                            acc[2] += 1
+                            acc[3][cc] = acc[3].get(cc, 0) + 1
         except OSError:
             return False
 
         self._build_countries(cc_acc, pycountry)
-        self._build_states(state_acc, pycountry)
+        self._states = self._build_regions(state_acc, pycountry, "state")
+        self._regions = self._build_regions(region_acc, pycountry, "region")
         return bool(self._countries or self._states)
 
     def _build_countries(self, cc_acc: Dict[str, list], pycountry) -> None:
@@ -221,22 +225,27 @@ class OfflinePlaceGazetteer(PlaceGazetteer):
                 if len(key) >= self._MIN_KEY_LEN:
                     self._countries.setdefault(key, hit)
 
-    def _build_states(self, state_acc: Dict[str, list], pycountry) -> None:
-        for name, acc in state_acc.items():
+    def _build_regions(self, region_acc: dict[str, list], pycountry, kind: str) -> dict:
+        """Build named-region centroids while retaining each region's parent country."""
+        regions = {}
+        for name, acc in region_acc.items():
             if not acc[2]:
+                continue
+            if kind == "region" and len(acc[3]) != 1:
                 continue
             top_cc = max(acc[3], key=acc[3].get) if acc[3] else None
             country_name = None
             if top_cc:
                 match = pycountry.countries.get(alpha_2=top_cc)
                 country_name = match.name if match is not None else None
-            self._states[name] = PlaceHit(
+            regions[name] = PlaceHit(
                 round(acc[0] / acc[2], 4),
                 round(acc[1] / acc[2], 4),
                 country_name,
-                "state",
+                kind,
                 name,
             )
+        return regions
 
     def lookup(self, name: str) -> Optional[PlaceHit]:
         if not name:
@@ -245,7 +254,7 @@ class OfflinePlaceGazetteer(PlaceGazetteer):
             return None
         key = name.strip().lower()
         # Countries take precedence over like-named states (e.g. "Georgia").
-        exact = self._countries.get(key) or self._states.get(key)
+        exact = self._countries.get(key) or self._states.get(key) or self._regions.get(key)
         if exact is not None:
             return exact
         if len(key) >= 5:

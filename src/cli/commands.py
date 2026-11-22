@@ -14,15 +14,18 @@ from sampled_captioner import (
     SampledCaptioner,
 )
 from tools.catalogue import (
-    enrich_locale,
     import_catalogues,
-    open_catalogue,
+    indexed_videos,
     save_description,
     search_catalogue,
 )
-from tools.walkdir import build_video, find_video_paths, index_videos
+from tools.walkdir import index_videos
 from utils.metrics import track
-from utils.settings import get_catalogue_path, resolve_data_dir
+from utils.settings import (
+    get_catalogue_path,
+    get_location_accuracy_offset,
+    resolve_data_dir,
+)
 
 
 def cmd_crop(args, config):
@@ -64,27 +67,23 @@ def cmd_pan(args, config):
 
 
 def cmd_caption(args, config):
-    """Caption a file or directory and persist descriptions in the shared index."""
+    """Caption existing indexed videos and update their stored descriptions."""
     for name in ("sample_count", "frame_width", "frame_height", "columns", "timeout_sec"):
         if getattr(args, name) <= 0:
             raise ValueError(f"{name} must be positive")
     if not args.model.strip():
         raise ValueError("model must not be empty")
-    if Path(args.path).is_dir():
-        if args.contact_sheet or args.sampling_video:
-            raise ValueError("Directory captioning cannot use one contact sheet or sampling video.")
-        scan_errors = []
-        paths = sorted(
-            find_video_paths(
-                args.path,
-                on_error=lambda path, error: scan_errors.append(
-                    {"path": path, "error_type": type(error).__name__, "stage": "scan"}
-                ),
-            )
-        )
-        if not paths:
-            raise ValueError("No videos found for captioning.")
-        results, errors = [], scan_errors
+    directory = Path(args.path).is_dir()
+    if directory and (args.contact_sheet or args.sampling_video):
+        raise ValueError("Directory captioning cannot use one contact sheet or sampling video.")
+    videos = indexed_videos(args.path, recursive=directory)
+    if getattr(args, "itinerary", None):
+        from itinerary.operations import load_caption_itinerary
+
+        args._itinerary = load_caption_itinerary(args)
+    if directory:
+        paths = [video.path for video in videos]
+        results, errors = [], []
         for path in paths:
             child = copy(args)
             child.path = path
@@ -105,6 +104,7 @@ def cmd_caption(args, config):
 
 @track()
 def _caption_file(args):
+    video = indexed_videos(args.path)[0]
     for path in (args.path, args.sampling_video):
         if path is not None and not Path(path).is_file():
             raise FileNotFoundError(f"Video not found: {path}")
@@ -118,11 +118,6 @@ def _caption_file(args):
     if sheet.suffix.lower() not in {".jpg", ".jpeg"}:
         raise ValueError("contact_sheet must have a .jpg or .jpeg extension")
     source_stat = os.stat(args.path)
-    with open_catalogue() as store:
-        video = build_video(args.path, store=store)
-    if video is None:
-        raise OSError("Cannot read video identity for caption persistence.")
-    video = enrich_locale(video)
     backend = OpenAICompatibleVisionBackend(
         model=args.model,
         base_url=args.base_url,
@@ -147,6 +142,15 @@ def _caption_file(args):
             additional_context=args.context,
             country=video.country,
             state=video.state,
+        ),
+        **(
+            {
+                "itinerary": args._itinerary,
+                "capture_timezone": args.capture_timezone,
+                "location_accuracy_offset": get_location_accuracy_offset(),
+            }
+            if getattr(args, "_itinerary", None) is not None
+            else {}
         ),
     )
     current = os.stat(args.path)

@@ -53,17 +53,45 @@ is reserved for MCP. Filesystem paths refer to the server's machine.
 | `centercrop` | `thea centercrop PATH WIDTH HEIGHT` | `path`, `width`, `height`, `output_path` |
 | `ratiocrop` | `thea ratiocrop PATH RATIOX RATIOY` | `path`, `ratiox`, `ratioy`, `output_path` |
 | `pan` | `thea pan PATH` | `path`, `resolutionx`, `resolutiony`, `ratiox`, `ratioy`, `startx`, `starty`, `endx`, `endy`, `duration`, `output_path` |
-| `caption` | `thea caption PATH --model MODEL` | `path`, `model`, `base_url`, `api_key_env`, `timeout_sec`, `contact_sheet`, `sampling_video`, `sample_count`, `frame_width`, `frame_height`, `columns`, `location_in_metadata`, `timestamp_in_metadata`, `context` |
+| `caption` | `thea caption PATH --model MODEL` | `path`, `model`, `base_url`, `api_key_env`, `timeout_sec`, `contact_sheet`, `sampling_video`, `sample_count`, `frame_width`, `frame_height`, `columns`, `location_in_metadata`, `timestamp_in_metadata`, `context`, `itinerary`, `capture_timezone` |
+| `extractitinerary` | `thea extractitinerary PATH --model MODEL` | `path`, `model`, `output_path`, `base_url`, `api_key_env`, `timeout_sec`, `start_date`, `timezone` |
+| `exportitinerary` | `thea exportitinerary PATH` | `path`, `output_path` |
+| `enrichitinerary` | `thea enrichitinerary PATH --model MODEL` | `path`, `model`, `output_path`, `base_url`, `api_key_env`, `timeout_sec`, `browser_mcp_config` |
+| `matchitinerary` | `thea matchitinerary PATH --itinerary JSON` | `path`, `itinerary`, `capture_timezone` |
 | `index` | `thea index` / `thea-index` | `root`, `limit`, `report_path`, `probe`, `geocode`, `infer_loc` |
 | `importindex` | `thea importindex DB [DB ...]` | `paths` |
 | `search` | `thea search QUERY` | `query`, `limit` |
 
 CLI hyphens become underscores in MCP parameter names. Defaults match the CLI.
+Indexing probes embedded metadata and resolves GPS to country offline by default.
+Pass `geocode: false` to skip country lookup (CLI `--no-geocode`).
+To skip probing, pass both `probe: false` and `geocode: false` and leave
+`infer_loc` disabled (CLI `--no-probe --no-geocode`).
+Location-enrichment flags still require probing.
 `output` means a directory for downscale/slice/pipeline but a batch-report format
 (`csv`/`pkl`) for analyze. A custom `config` overrides `preset`.
 Pass an explicit indexing `root`; the legacy default remains `D:\`.
 All catalogue tools use configured `data_dir\video-index.sqlite3`, never a
 tool-specific database. The former `db` parameter is intentionally retired.
+
+Itinerary tools use reusable JSON artifacts, not the video table.
+`extractitinerary` requires an already-served text model; `exportitinerary`
+formats only existing facts, following the reference-style day/hotel/city table.
+After successfully writing HTML it deletes the input JSON; cleanup failures
+only log a warning. Run any JSON-dependent operations before exporting.
+`enrichitinerary` researches public search snippets through the configured
+Playwright MCP stdio server and stores recommendations/lookups separately.
+It discovers the project/parent workspace configuration, or accepts an explicit
+`browser_mcp_config`, and owns an isolated browser session for each search.
+`matchitinerary` reads indexed
+recording time/coordinates. Optional caption `itinerary` accepts a saved JSON
+or source-document path; it uses the uniquely closest same-date GPS match.
+Periods are references, not eligibility gates. Sourced geographic lookups may
+resolve documented places; web recommendations are never matching evidence.
+See [itineraries](../itinerary/README.md) for all contracts.
+Video-backed itinerary operations require existing SQLite records. Missing
+files/directories fail with instructions to index first; itinerary-assisted
+directory captioning selects only catalogue members.
 
 ## Examples
 

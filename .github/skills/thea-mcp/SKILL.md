@@ -13,7 +13,8 @@ Do not assume configuration alone makes tools available in the current client.
 
 Tools are `presets`, `downscale`, `analyze`, `slice`, `pipeline`, `merge`,
 `crop`, `centercrop`, `ratiocrop`, `pan`, `caption`, `index`, `importindex`
-and `search`. Names match
+and `search`, plus `extractitinerary`, `exportitinerary`, `enrichitinerary` and
+`matchitinerary`. Names match
 `thea <command>`; `thea-index` remains an indexing alias. CLI hyphenated options
 use underscored MCP parameters. Use existing Python APIs rather than subprocess
 CLI invocation when developing inside Thea.
@@ -46,13 +47,40 @@ CLI invocation when developing inside Thea.
   are visually verified. No custom SQL/client-side selection loop is needed.
   Results include all retained fields and array-valued `tags`; `score` and
   `exists` are computed, never stored. Search is read-only.
+- Extract itinerary: `extractitinerary({"path": "C:\\trips\\source.html", "model": "your-text-model", "timezone": "Asia/Kolkata"})`.
+  Text-only HTML/PDF/DOCX/DOC/TXT/MD input; no OCR. Requires an existing text
+  endpoint. Returns a new reusable JSON artifact and the structured itinerary.
+- Format itinerary: `exportitinerary({"path": "C:\\trips\\trip.json"})`.
+  Generates printable HTML using only documented facts, without inference.
+  Successful export deletes the input JSON; cleanup failures only log a warning.
+  Complete JSON-dependent matching, captioning and enrichment before exporting.
+- Enrich itinerary: `enrichitinerary({"path": "C:\\trips\\trip.json", "model": "your-text-model"})`.
+  Uses the existing project/parent workspace Playwright MCP stdio configuration,
+  optionally selected by `browser_mcp_config`, with isolated browser searches.
+  Recommendations and place lookups stay separate from factual fields.
+- Match itinerary: `matchitinerary({"path": "C:\\videos\\clip.mp4", "itinerary": "C:\\trips\\trip.json"})`.
+  Reads indexed capture time/coordinates. Missing SQLite records require an
+  explicit `index` call first; use `probe=True` to collect available metadata.
+  Caption also accepts an optional itinerary JSON path;
+  only a unique closest same-date GPS match supplies planned context. Itinerary
+  time periods are references, not matching gates; all descriptions on that
+  date are eligible. Complete matched-day fields reach the caption prompt.
+  Distance radius is
+  configured by `location_accuracy_offset` in kilometres (default 10).
+  Itinerary-assisted directory captioning selects only indexed video records.
+  `capture_timezone` must be explicit for naive indexed recording times.
+  Generating an itinerary from a media directory is not implemented.
 
 Persist only the slim organizing schema: identity, device, basic video properties,
 description, user-managed tags and the five requested location fields.
 `creation_time` prefers embedded recording time; filesystem creation time is the
 fallback, never modification time. Reindexing preserves known recording times.
 Do not copy codec/audio/container/probe data or arbitrary file tags into records.
-Use `index` with `probe=True` when embedded metadata must be extracted.
+Indexing probes embedded metadata and resolves GPS to country offline by default.
+`geocode=False` skips country lookup. To skip probing too, set both `probe=False`
+and `geocode=False` with `infer_loc=False`.
+Missing country/state names automatically use recognized folder-place names;
+that name-only fallback does not manufacture GPS coordinates.
 
 Caption accepts a file or directory and saves successful text into
 `videos.description`. It automatically supplies indexed country/state context,

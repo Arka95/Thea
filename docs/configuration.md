@@ -17,6 +17,7 @@ Shared pipeline settings live in `config\settings\settings.json`; an optional ig
 | `data_dir` | string | `"data"` | Repository-relative or absolute output root. Explicit `""` selects legacy source-relative resolution. |
 | `data_collection` | bool | `true` | When `true`, appends results to `video_meta.csv` and `pipeline_stats.csv` in `data_dir`. |
 | `reencode` | bool | `false` | When `false`, slicing uses FFmpeg stream copy (lossless, fast). When `true`, re-encodes with OpenCV using `output.codec` from the active preset. |
+| `location_accuracy_offset` | number | `10.0` | Positive finite maximum itinerary/media matching distance in kilometres. Used only by explicit itinerary matching/caption context; [requirements](itinerary/README.md#matching-requirements). |
 
 ### Data Directory Resolution
 

@@ -42,6 +42,12 @@ from cli.commands import (
     print_result,
 )
 from downscaler.downscaler import batch_downscale, downscale_video
+from itinerary.operations import (
+    cmd_enrichitinerary,
+    cmd_exportitinerary,
+    cmd_extractitinerary,
+    cmd_matchitinerary,
+)
 from merger import merge_videos, read_video_manifest
 from motion_assessment.analyzer import compute_motion_scores, detect_stable_windows
 from motion_assessment.assessment import MotionAssessment
@@ -632,6 +638,54 @@ Examples:
         "--timestamp-in-metadata", action="store_true", help="Omit time of day from the caption"
     )
     p.add_argument("--context", help="Additional trusted caption context")
+    p.add_argument(
+        "--itinerary", help="Optional itinerary document (DOC/DOCX, HTML, PDF, TXT/MD) or JSON"
+    )
+    p.add_argument(
+        "--itinerary-model",
+        help="Text model for document extraction on the same endpoint (default: --model)",
+    )
+    p.add_argument("--itinerary-start-date", help="Trip start date for numbered days, YYYY-MM-DD")
+    p.add_argument("--itinerary-timezone", help="Trip IANA timezone, e.g. Asia/Kolkata")
+    p.add_argument(
+        "--capture-timezone",
+        help="Explicit IANA timezone for indexed timestamps lacking a UTC offset",
+    )
+
+    for command, help_text in (
+        ("extractitinerary", "Extract text-document itinerary facts into reusable JSON"),
+        ("enrichitinerary", "Add separate sourced web suggestions to an itinerary JSON"),
+        ("exportitinerary", "Format itinerary JSON as printable HTML without inference"),
+    ):
+        p = subparsers.add_parser(command, help=help_text)
+        p.add_argument(
+            "path", help="Source document" if command == "extractitinerary" else "Itinerary JSON"
+        )
+        p.add_argument("--output-path", help="New output file (default: data_dir itineraries)")
+        if command in {"extractitinerary", "enrichitinerary"}:
+            p.add_argument("--model", required=True, help="Text model served by the endpoint")
+            p.add_argument("--base-url", default="http://localhost:1234/v1", help="Text endpoint")
+            p.add_argument(
+                "--api-key-env",
+                default="THEA_ITINERARY_API_KEY",
+                help="API key environment variable",
+            )
+            p.add_argument("--timeout-sec", type=int, default=120, help="Text request timeout")
+        if command == "extractitinerary":
+            p.add_argument("--start-date", help="Explicit trip start date, YYYY-MM-DD")
+            p.add_argument("--timezone", help="Explicit IANA timezone, e.g. Asia/Kolkata")
+        if command == "enrichitinerary":
+            p.add_argument(
+                "--browser-mcp-config",
+                help="MCP JSON containing playwright (default: project, then workspace config)",
+            )
+
+    p = subparsers.add_parser(
+        "matchitinerary", help="Match indexed recording time/coordinates to itinerary"
+    )
+    p.add_argument("path", help="Original video path")
+    p.add_argument("--itinerary", required=True, help="Structured itinerary JSON")
+    p.add_argument("--capture-timezone", help="IANA timezone for naive indexed recording time")
 
     p = subparsers.add_parser("index", help="Index video metadata (alias of thea-index)")
     add_index_arguments(p)
@@ -682,6 +736,10 @@ def run_command(command: str, **arguments) -> dict:
         "index": cmd_index,
         "importindex": cmd_importindex,
         "search": cmd_search,
+        "extractitinerary": cmd_extractitinerary,
+        "exportitinerary": cmd_exportitinerary,
+        "enrichitinerary": cmd_enrichitinerary,
+        "matchitinerary": cmd_matchitinerary,
     }
     return commands[command](args, config)
 
@@ -698,6 +756,10 @@ def main():
         "index",
         "importindex",
         "search",
+        "extractitinerary",
+        "exportitinerary",
+        "enrichitinerary",
+        "matchitinerary",
     }
     setup_logging(sys.stderr if args.command in json_commands else sys.stdout)
 
@@ -717,7 +779,7 @@ def main():
     except FileNotFoundError as e:
         logger.error(f"File not found: {e}")
         sys.exit(1)
-    except ValueError as e:
+    except (TypeError, ValueError) as e:
         logger.error(f"Invalid input: {e}")
         sys.exit(1)
     except KeyboardInterrupt:

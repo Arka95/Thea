@@ -19,7 +19,7 @@ def run(command, **arguments):
         reset_default_collector()
         try:
             return run_command(command, **arguments)
-        except (ValueError, FileNotFoundError, FileExistsError) as error:
+        except (TypeError, ValueError, FileNotFoundError, FileExistsError) as error:
             raise ToolError(str(error)) from error
         finally:
             log_default_metrics()
@@ -150,16 +150,62 @@ def create_server():
         location_in_metadata: bool = False,
         timestamp_in_metadata: bool = False,
         context: str | None = None,
+        itinerary: str | None = None,
+        capture_timezone: str | None = None,
+        itinerary_model: str | None = None,
+        itinerary_start_date: str | None = None,
+        itinerary_timezone: str | None = None,
     ) -> dict[str, Any]:
-        """Caption a file/directory, using indexed locale, into videos.description. CLI: thea caption PATH --model MODEL."""
+        """Caption indexed videos with optional itinerary document/JSON context. CLI: thea caption PATH --model MODEL."""
         return run("caption", **locals())
+
+    @server.tool()
+    def extractitinerary(
+        path: str,
+        model: str,
+        output_path: str | None = None,
+        base_url: str = "http://localhost:1234/v1",
+        api_key_env: str = "THEA_ITINERARY_API_KEY",
+        timeout_sec: int = 120,
+        start_date: str | None = None,
+        timezone: str | None = None,
+    ) -> dict[str, Any]:
+        """Extract text-only document facts into JSON. CLI: thea extractitinerary PATH --model MODEL."""
+        return run("extractitinerary", **locals())
+
+    @server.tool()
+    def exportitinerary(path: str, output_path: str | None = None) -> dict[str, Any]:
+        """Format JSON as printable HTML without invented facts. CLI: thea exportitinerary PATH."""
+        return run("exportitinerary", **locals())
+
+    @server.tool()
+    def enrichitinerary(
+        path: str,
+        model: str,
+        output_path: str | None = None,
+        base_url: str = "http://localhost:1234/v1",
+        api_key_env: str = "THEA_ITINERARY_API_KEY",
+        timeout_sec: int = 120,
+        browser_mcp_config: str | None = None,
+    ) -> dict[str, Any]:
+        """Add sourced suggestions through Playwright MCP. CLI: thea enrichitinerary PATH --model MODEL."""
+        return run("enrichitinerary", **locals())
+
+    @server.tool()
+    def matchitinerary(
+        path: str,
+        itinerary: str,
+        capture_timezone: str | None = None,
+    ) -> dict[str, Any]:
+        """Match indexed recording date/time/coordinates. CLI: thea matchitinerary PATH --itinerary JSON."""
+        return run("matchitinerary", **locals())
 
     @server.tool()
     def index(
         root: str = "D:\\",
         limit: int | None = None,
-        probe: bool = False,
-        geocode: bool = False,
+        probe: bool = True,
+        geocode: bool = True,
         infer_loc: bool = False,
         report_path: str | None = None,
     ) -> dict[str, Any]:

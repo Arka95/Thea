@@ -24,7 +24,18 @@ there is no separate transport-layer cleanup implementation.
 The adapter merges existing catalogue metadata before selecting the single
 `creation_time` fallback, retains user tags, and checks transient filesystem
 size/mtime snapshots for source changes. Those snapshots are not stored.
-Prompts receive country/state only; provenance is not a persisted field.
+Prompts receive indexed country/state; provenance is not a persisted field.
+An optional typed itinerary adds a separate planned-context section only after
+the core's unique closest same-date coordinate match. Planned periods do not
+exclude places. The prompt receives trip metadata and all matched-day fields,
+including the summary and other descriptions as background. Matching reads the original video's
+SQLite record. Itinerary-assisted CLI captioning requires existing indexed media,
+selects directory members through the catalogue, and reuses stored identity and
+locale without rebuilding metadata. Missing records fail before sampling/model
+calls. The returned `itinerary_match`
+explains missing metadata, ambiguity and no-match outcomes; without an itinerary
+it is null. Matching and enrichment live in the separate
+[itinerary module](../itinerary/dev.readme.md).
 
 ```powershell
 python -m pytest src\sampled_captioner\tests -q

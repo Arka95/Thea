@@ -5,6 +5,9 @@ Uses synthetic ffprobe-shaped dicts modelled on real D:\\ samples (Apple, Pixel,
 GoPro, DJI, Samsung, LG/other-Android) so no real files are needed.
 """
 
+import subprocess
+from unittest.mock import Mock
+
 import pytest
 
 from tools.models.video import Video
@@ -15,6 +18,7 @@ from tools.video_meta_strategy import (
     extract_resolution_fps,
     parse_iso6709,
     populate_video,
+    read_dji_subtitles,
 )
 
 
@@ -294,6 +298,57 @@ def test_populate_video_no_geocoder_leaves_country_none():
     v = Video(path="D:/clip.mp4", name="clip.mp4")
     populate_video(v, p)  # geocoder omitted
     assert v.country is None
+
+
+def test_index_uses_first_valid_dji_subtitle_position_before_folder_fallback(tmp_path, monkeypatch):
+    from tools.walkdir import build_video
+
+    folder = tmp_path / "India"
+    folder.mkdir()
+    source = folder / "clip.mp4"
+    source.write_bytes(b"synthetic footage")
+    metadata = probe(
+        fmt_tags={"location": "+0.0000+0.0000"},
+        streams=[
+            vstream(tags={"handler_name": "DJI.AVC"}),
+            {"index": 2, "codec_type": "subtitle", "tags": {"handler_name": "DJI.Subtitle"}},
+        ],
+    )
+    subtitles = (
+        "GPS (n/a, n/a, 4)\nGPS (0, 0, 8)\nGPS (77, 95, 10)\n"
+        "GPS (77.4987, 34.5718, 13)\nGPS (77.4988, 34.5717, 14)"
+    )
+    monkeypatch.setattr("tools.walkdir.run_ffprobe", lambda path: metadata)
+    monkeypatch.setattr("utils.ffmpeg.get_ffmpeg_exe", lambda: "ffmpeg")
+    monkeypatch.setattr(subprocess, "run", Mock(return_value=Mock(returncode=0, stdout=subtitles)))
+    gazetteer = _FakeGazetteer({"india": PlaceHit(22.5, 79.0, "India", "country", "India")})
+    video = build_video(str(source), probe=True, place_gazetteer=gazetteer)
+    assert (video.latitude, video.longitude) == (34.5718, 77.4987)
+    assert gazetteer.calls == []
+
+
+@pytest.mark.parametrize(
+    ("handler", "tags", "calls"),
+    [
+        ("DJI.AVC", {"location": "+34+77/"}, 0),
+        ("DJI.AVC", {"location": "+0+0/", "location-eng": "+34+77/"}, 0),
+        ("GoPro H.265", {"location": "+0+0/"}, 0),
+        ("DJI.AVC", {"location": "+0+0/"}, 1),
+    ],
+)
+def test_dji_subtitle_read_is_optional_and_failure_is_nonfatal(monkeypatch, handler, tags, calls):
+    metadata = probe(
+        fmt_tags=tags,
+        streams=[
+            vstream(tags={"handler_name": handler}),
+            {"index": 2, "codec_type": "subtitle", "tags": {"handler_name": "DJI.Subtitle"}},
+        ],
+    )
+    reader = Mock(side_effect=subprocess.TimeoutExpired("ffmpeg", 60))
+    monkeypatch.setattr(subprocess, "run", reader)
+    monkeypatch.setattr("utils.ffmpeg.get_ffmpeg_exe", lambda: "ffmpeg")
+    assert read_dji_subtitles("clip.mp4", metadata) is None
+    assert reader.call_count == calls
 
 
 # --------------------------- path location fallback ----------------------- #

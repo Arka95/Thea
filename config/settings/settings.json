@@ -1,5 +1,6 @@
 {
   "data_dir": "data",
   "data_collection": true,
-  "reencode": false
+  "reencode": false,
+  "location_accuracy_offset": 10.0
 }

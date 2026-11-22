@@ -1,0 +1,265 @@
+"""Verify itinerary CLI artifacts and optional caption integration without inference."""
+
+import json
+from unittest.mock import Mock
+
+import pytest
+
+import main
+from cli import commands
+from itinerary import Itinerary, ItineraryDay, operations
+from sampled_captioner import CaptionResult, SampledContactSheet
+from tools.models.video import Video
+from tools.storage.sqlite_store import SQLiteStore
+
+
+def test_extract_and_export_produce_reusable_files_without_overwriting(tmp_path, monkeypatch):
+    """Preserve existing outputs and remove intermediate JSON after HTML export."""
+    itinerary = Itinerary(days=[ItineraryDay(morning="Arrive", room_details="Twin")])
+    backend = Mock()
+    backend.generate_object.return_value = itinerary.to_dict()
+    monkeypatch.setattr(operations, "_backend", lambda args: backend)
+    source = tmp_path / "source.txt"
+    source.write_text("Day 1: arrive, twin room", encoding="utf-8")
+    extracted = tmp_path / "itinerary.json"
+    result = main.run_command(
+        "extractitinerary", path=str(source), model="text", output_path=str(extracted)
+    )
+    assert result["itinerary"] == itinerary.to_dict()
+    assert operations.load_itinerary(str(extracted)) == itinerary
+    with pytest.raises(FileExistsError):
+        main.run_command(
+            "extractitinerary", path=str(source), model="text", output_path=str(extracted)
+        )
+    html = tmp_path / "itinerary.html"
+    main.run_command("exportitinerary", path=str(extracted), output_path=str(html))
+    assert "Arrive" in html.read_text(encoding="utf-8")
+    assert "Twin" in html.read_text(encoding="utf-8")
+    assert not extracted.exists()
+    assert backend.generate_object.call_count == 1
+    with pytest.raises(FileExistsError):
+        main.run_command("exportitinerary", path=str(extracted), output_path=str(html))
+    assert backend.generate_object.call_count == 1
+
+
+def test_export_logs_cleanup_failure_without_failing(tmp_path, monkeypatch, caplog):
+    """Return successful HTML even when the intermediate JSON cannot be deleted."""
+    source, output = tmp_path / "trip.json", tmp_path / "trip.html"
+    source.write_text(str(Itinerary(days=[ItineraryDay(morning="Arrive")])), encoding="utf-8")
+    monkeypatch.setattr(
+        operations.Path, "unlink", Mock(side_effect=PermissionError("private filesystem detail"))
+    )
+    result = main.run_command("exportitinerary", path=str(source), output_path=str(output))
+    assert result == {"output": str(output)}
+    assert output.is_file() and source.is_file()
+    assert "Itinerary JSON cleanup failed (PermissionError)" in caplog.text
+    assert "private filesystem detail" not in caplog.text
+
+
+def test_failed_html_export_retains_input_json(tmp_path, monkeypatch):
+    """Keep the original itinerary available when HTML persistence fails."""
+    source, output = tmp_path / "trip.json", tmp_path / "trip.html"
+    source.write_text(str(Itinerary(days=[ItineraryDay(morning="Arrive")])), encoding="utf-8")
+    monkeypatch.setattr(operations, "_save", Mock(side_effect=OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        main.run_command("exportitinerary", path=str(source), output_path=str(output))
+    assert source.is_file()
+
+
+def test_enrichment_uses_browser_mcp_configuration_without_search_credentials(
+    tmp_path, monkeypatch
+):
+    """Wire browser evidence into enrichment and persist the validated trip."""
+    source, output = tmp_path / "trip.json", tmp_path / "enriched.json"
+    itinerary = Itinerary(days=[ItineraryDay(location_base_name="Leh")])
+    source.write_text(str(itinerary), encoding="utf-8")
+    search = Mock()
+    search.return_value.search.return_value = []
+    monkeypatch.setattr(operations, "PlaywrightMcpWebSearch", search)
+    monkeypatch.setattr(operations, "_backend", lambda args: Mock())
+    response = main.run_command(
+        "enrichitinerary",
+        path=str(source),
+        model="text",
+        output_path=str(output),
+        browser_mcp_config="browser.local.json",
+    )
+    search.assert_called_once_with("browser.local.json", timeout_sec=30)
+    search.return_value.search.assert_called_once()
+    assert response["itinerary"] == itinerary.to_dict()
+    assert operations.load_itinerary(str(output)) == itinerary
+    assert source.is_file()
+
+
+def test_caption_forwards_typed_itinerary_and_configured_radius(
+    tmp_path, monkeypatch, catalogue_path
+):
+    """Keep caption context optional and pass the same typed object to the core API."""
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"synthetic footage")
+    with SQLiteStore(str(catalogue_path)) as store:
+        store.save(Video(path=str(source), name=source.name, content_hash="indexed"))
+    path = tmp_path / "itinerary.json"
+    itinerary = Itinerary(days=[ItineraryDay(morning="Market")])
+    path.write_text(str(itinerary), encoding="utf-8")
+    captioner = Mock()
+    captioner.return_value.caption_video.return_value = CaptionResult(
+        str(source),
+        "A market.",
+        SampledContactSheet(str(source), None, (1,), 2, 176, 144, 0),
+        "vision",
+    )
+    monkeypatch.setattr(commands, "SampledCaptioner", captioner)
+    build = Mock(side_effect=AssertionError("Indexed itinerary media must be reused."))
+    monkeypatch.setattr("tools.walkdir.build_video", build)
+    monkeypatch.setattr("tools.catalogue.enrich_locale", build)
+    monkeypatch.setattr(operations, "OpenAICompatibleTextBackend", build)
+    monkeypatch.setattr(commands, "get_location_accuracy_offset", lambda: 3.0)
+    main.run_command("caption", path=str(source), model="vision", itinerary=str(path))
+    kwargs = captioner.return_value.caption_video.call_args.kwargs
+    assert kwargs["itinerary"] == itinerary
+    assert kwargs["location_accuracy_offset"] == 3.0
+    assert kwargs["capture_timezone"] is None
+    build.assert_not_called()
+
+
+def test_match_command_uses_indexed_capture_and_reports_missing_fields(tmp_path, catalogue_path):
+    """Read an existing catalogue record even when its source file is unavailable."""
+    path = tmp_path / "itinerary.json"
+    path.write_text(str(Itinerary(timezone="Asia/Kolkata")), encoding="utf-8")
+    video = tmp_path / "video.mp4"
+    with SQLiteStore(str(catalogue_path)) as store:
+        store.save(Video(path=str(video), name=video.name, content_hash="indexed"))
+    result = main.run_command("matchitinerary", path=str(video), itinerary=str(path))
+    assert result["status"] == "missing_metadata"
+    assert json.dumps(result)
+
+
+@pytest.mark.parametrize("directory", [False, True])
+@pytest.mark.parametrize("with_itinerary", [False, True])
+def test_caption_requires_index_before_processing(
+    tmp_path, monkeypatch, catalogue_path, directory, with_itinerary
+):
+    """Reject unindexed files and directories before discovering media or running a model."""
+    source = tmp_path / ("footage" if directory else "source.mp4")
+    if directory:
+        source.mkdir()
+    else:
+        source.write_bytes(b"unindexed footage")
+    processing = Mock(side_effect=AssertionError("Indexing must be explicit."))
+    monkeypatch.setattr(commands, "SampledCaptioner", processing)
+    monkeypatch.setattr("tools.walkdir.build_video", processing)
+    monkeypatch.setattr(operations, "load_caption_itinerary", processing)
+    with pytest.raises(LookupError, match="not indexed.*Run thea index"):
+        main.run_command(
+            "caption",
+            path=str(source),
+            model="vision",
+            itinerary="trip.html" if with_itinerary else None,
+        )
+    processing.assert_not_called()
+    assert not catalogue_path.exists()
+
+
+@pytest.mark.parametrize("with_itinerary", [False, True])
+def test_caption_directory_selects_only_indexed_videos(
+    tmp_path, monkeypatch, catalogue_path, with_itinerary
+):
+    """Select recursive catalogue records without discovering unindexed files on disk."""
+    source = tmp_path / "footage"
+    source.mkdir()
+    indexed, unindexed = source / "indexed.mp4", source / "unindexed.mp4"
+    indexed.write_bytes(b"indexed")
+    unindexed.write_bytes(b"unindexed")
+    with SQLiteStore(str(catalogue_path)) as store:
+        store.save(Video(path=str(indexed), name=indexed.name, content_hash="indexed"))
+    itinerary = tmp_path / "trip.json"
+    itinerary.write_text(str(Itinerary()), encoding="utf-8")
+    scanner = Mock(side_effect=AssertionError("Directory selection must use SQLite."))
+    monkeypatch.setattr("tools.walkdir.find_video_paths", scanner)
+    caption = Mock(return_value={"caption": "An indexed scene."})
+    monkeypatch.setattr(commands, "_caption_file", caption)
+    response = main.run_command(
+        "caption",
+        path=str(source),
+        model="vision",
+        itinerary=str(itinerary) if with_itinerary else None,
+    )
+    assert response["selected"] == response["saved"] == 1
+    assert caption.call_args.args[0].path == str(indexed)
+    scanner.assert_not_called()
+
+
+@pytest.mark.parametrize("itinerary_model", [None, "text-model"])
+def test_caption_extracts_document_once_in_memory_for_directory(
+    tmp_path, monkeypatch, catalogue_path, itinerary_model
+):
+    """Share one module-extracted itinerary across indexed clips without JSON artifacts."""
+    root = tmp_path / "footage"
+    root.mkdir()
+    with SQLiteStore(str(catalogue_path)) as store:
+        for number in (1, 2):
+            source = root / f"{number}.mp4"
+            source.write_bytes(b"indexed")
+            store.save(Video(path=str(source), name=source.name, content_hash=str(number)))
+    document = tmp_path / "trip.html"
+    document.write_text("<h1>Day 1</h1><p>Morning: Leh market</p>", encoding="utf-8")
+    backend = Mock()
+    backend.generate_object.return_value = Itinerary(
+        days=[ItineraryDay(morning="Leh market")]
+    ).to_dict()
+    factory = Mock(return_value=backend)
+    monkeypatch.setattr(operations, "OpenAICompatibleTextBackend", factory)
+    monkeypatch.setenv("THEA_CAPTION_API_KEY", "test-key")
+    caption = Mock(return_value={"caption": "A market."})
+    monkeypatch.setattr(commands, "_caption_file", caption)
+    response = main.run_command(
+        "caption",
+        path=str(root),
+        model="vision",
+        itinerary=str(document),
+        itinerary_model=itinerary_model,
+        itinerary_start_date="2026-09-03",
+        itinerary_timezone="Asia/Kolkata",
+    )
+    assert response["saved"] == 2
+    backend.generate_object.assert_called_once()
+    assert "Morning: Leh market" in backend.generate_object.call_args.args[1]
+    factory.assert_called_once_with(
+        model=itinerary_model or "vision",
+        base_url="http://localhost:1234/v1",
+        api_key="test-key",
+        timeout_sec=120,
+    )
+    first, second = [call.args[0]._itinerary for call in caption.call_args_list]
+    assert first is second and isinstance(first, Itinerary)
+    assert first.timezone == "Asia/Kolkata"
+    assert first.days[0].date.isoformat() == "2026-09-03"
+    assert not list(tmp_path.rglob("*.json"))
+    assert document.is_file()
+
+
+def test_caption_document_failure_stops_before_vision_inference(
+    tmp_path, monkeypatch, catalogue_path
+):
+    """Keep extraction errors actionable and preserve stored descriptions on failure."""
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"indexed")
+    video = Video(
+        path=str(source), name=source.name, content_hash="indexed", description="Keep this."
+    )
+    with SQLiteStore(str(catalogue_path)) as store:
+        store.save(video)
+    document = tmp_path / "trip.html"
+    document.write_text("<p>Day 1: market</p>", encoding="utf-8")
+    backend = Mock()
+    backend.generate_object.side_effect = ValueError("Invalid itinerary response")
+    monkeypatch.setattr(operations, "OpenAICompatibleTextBackend", Mock(return_value=backend))
+    captioner = Mock()
+    monkeypatch.setattr(commands, "SampledCaptioner", captioner)
+    with pytest.raises(ValueError, match="Invalid itinerary response"):
+        main.run_command("caption", path=str(source), model="vision", itinerary=str(document))
+    captioner.assert_not_called()
+    with SQLiteStore(str(catalogue_path)) as store:
+        assert store.get("videos", "indexed")["description"] == "Keep this."
+    assert not list(tmp_path.rglob("*.json"))

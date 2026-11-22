@@ -16,6 +16,10 @@ thea-mcp = "cli.mcp:main"
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.0,<3"]
+itinerary = ["pypdf>=5,<7", "python-docx>=1.2,<2", "tzdata>=2025.1"]
+
+[tool.setuptools.package-data]
+itinerary = ["templates/*.html", "templates/*.css"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
@@ -38,6 +42,7 @@ testpaths = [
     "src/cli/tests",
     "src/cropandpan/tests",
     "src/merger/tests",
+    "src/itinerary/tests",
     "src/motion_assessment/tests",
     "src/sampled_captioner/tests",
     "src/tools/tests",

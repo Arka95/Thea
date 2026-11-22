@@ -11,6 +11,7 @@
 | Downscaled cache identity | Pipeline still reuses an existing file by pathname; design identity/invalidation separately, preserving current behavior meanwhile |
 | Isolated downscaler/slicer coverage | Current suites use real media; add focused mocked units alongside a requested behavior change, not by moving real integrations into unit collection |
 | Historical roadmap reconciliation | [Optimization](optimize.todo.md) and [packaging](productionize.todo.md) are historical proposals, not verified current feature lists or measured gains |
+| Media-derived itinerary reconstruction | Future design: infer/reconcile stops from image/video recording observations, retaining provenance, uncertainty and review. Reuse [typed itinerary services](../itinerary/dev.readme.md); no reconstruction command is currently implemented |
 
 ## Structural migration acceptance
 

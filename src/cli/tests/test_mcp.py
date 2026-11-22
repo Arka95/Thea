@@ -66,8 +66,68 @@ async def test_mcp_surfaces_actionable_operation_error(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_mcp_caption_accepts_document_through_itinerary_module(
+    tmp_path, monkeypatch, catalogue_path
+):
+    """Route document input through the module reader/extractor before caption generation."""
+    from itinerary import Itinerary, ItineraryDay, operations
+    from sampled_captioner import CaptionResult, SampledContactSheet
+    from tools.models.video import Video
+    from tools.storage.sqlite_store import SQLiteStore
+
+    source, document = tmp_path / "clip.mp4", tmp_path / "trip.pdf"
+    source.write_bytes(b"indexed")
+    with SQLiteStore(str(catalogue_path)) as store:
+        store.save(Video(path=str(source), name=source.name, content_hash="indexed"))
+    reader = Mock(return_value="Day 1: morning market walk")
+    monkeypatch.setattr("itinerary.documents.ItineraryDocumentReader.read", reader)
+    backend = Mock()
+    backend.generate_object.return_value = Itinerary(
+        timezone="Asia/Kolkata", days=[ItineraryDay(date="2026-09-03", morning="Market walk")]
+    ).to_dict()
+    monkeypatch.setattr(operations, "OpenAICompatibleTextBackend", Mock(return_value=backend))
+    captioner = Mock()
+    captioner.return_value.caption_video.return_value = CaptionResult(
+        str(source),
+        "A market.",
+        SampledContactSheet(str(source), None, (1,), 2, 176, 144, 0),
+        "vision",
+    )
+    monkeypatch.setattr(commands, "SampledCaptioner", captioner)
+    async with Client(create_server()) as client:
+        result = await client.call_tool(
+            "caption",
+            {
+                "path": str(source),
+                "model": "vision",
+                "itinerary": str(document),
+                "itinerary_model": "text",
+            },
+        )
+    assert not result.is_error
+    reader.assert_called_once_with(str(document))
+    supplied = captioner.return_value.caption_video.call_args.kwargs["itinerary"]
+    assert isinstance(supplied, Itinerary) and supplied.days[0].morning == "Market walk"
+    assert result.structured_content["caption"] == "A market."
+    assert not list(tmp_path.rglob("*.json"))
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
-    "command", ["downscale", "analyze", "slice", "pipeline", "merge", "index", "caption"]
+    "command",
+    [
+        "downscale",
+        "analyze",
+        "slice",
+        "pipeline",
+        "merge",
+        "index",
+        "caption",
+        "extractitinerary",
+        "exportitinerary",
+        "enrichitinerary",
+        "matchitinerary",
+    ],
 )
 async def test_mcp_uses_shared_dispatch_for_other_commands(command, monkeypatch):
     operation = Mock(return_value={"result": command})
@@ -76,6 +136,10 @@ async def test_mcp_uses_shared_dispatch_for_other_commands(command, monkeypatch)
         "merge": {"paths": ["first.mp4", "second.mp4"]},
         "index": {"root": "videos"},
         "caption": {"path": "clip.mp4", "model": "vision-model"},
+        "extractitinerary": {"path": "trip.html", "model": "text-model"},
+        "exportitinerary": {"path": "trip.json"},
+        "enrichitinerary": {"path": "trip.json", "model": "text-model"},
+        "matchitinerary": {"path": "clip.mp4", "itinerary": "trip.json"},
     }.get(command, {"path": "clip.mp4"})
     async with Client(create_server()) as client:
         result = await client.call_tool(command, arguments)
@@ -85,17 +149,40 @@ async def test_mcp_uses_shared_dispatch_for_other_commands(command, monkeypatch)
 
 
 @pytest.mark.anyio
-async def test_mcp_index_exports_scan_audit(tmp_path):
+@pytest.mark.parametrize(("probe", "geocode"), [(None, None), (None, False), (False, False)])
+async def test_mcp_index_exports_scan_audit(tmp_path, monkeypatch, probe, geocode):
     source = tmp_path / "clip.mp4"
     source.write_bytes(b"synthetic footage")
     report = tmp_path / "scan.json"
+    reader = Mock(
+        return_value={
+            "format": {
+                "tags": {
+                    "creation_time": "2026-09-03T08:00:00+05:30",
+                    "location": "+22.5+88.4/",
+                }
+            }
+        }
+    )
+    monkeypatch.setattr("tools.walkdir.run_ffprobe", reader)
+    resolver = Mock()
+    resolver.country.return_value = "India"
+    monkeypatch.setattr("tools.walkdir.default_geocoder", Mock(return_value=resolver))
+    arguments = {"root": str(tmp_path), "report_path": str(report)}
+    if probe is not None:
+        arguments["probe"] = probe
+    if geocode is not None:
+        arguments["geocode"] = geocode
     async with Client(create_server()) as client:
-        result = await client.call_tool(
-            "index", {"root": str(tmp_path), "report_path": str(report)}
-        )
+        result = await client.call_tool("index", arguments)
     assert not result.is_error
     assert result.structured_content["scan"]["complete"]
     audit = json.loads(report.read_text(encoding="utf-8"))
+    assert audit["probe"] is (probe is None)
+    assert reader.call_count == (1 if probe is None else 0)
+    assert result.structured_content["samples"][0]["country"] == (
+        "India" if geocode is None else None
+    )
     assert audit["files"] == [
         {
             "path": str(source),

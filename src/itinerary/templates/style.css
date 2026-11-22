@@ -1,0 +1,22 @@
+body {
+  font-family: Arial, sans-serif;
+  font-size: 10pt;
+  line-height: 1.4;
+  max-width: 297mm;
+  margin: 20px auto;
+  padding: 20px;
+  color: #172b26;
+}
+h1 { font-size: 18pt; color: #1a3c34; }
+table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 9pt; }
+th, td { border: 1px solid #999; padding: 8px; vertical-align: top; text-align: left; }
+th { background-color: #1a3c34; color: #fff; }
+tbody th { background-color: #e0eee8; color: #172b26; min-width: 130px; }
+tbody tr:nth-child(odd) { background-color: #f0f7f5; }
+.text { white-space: pre-line; overflow-wrap: anywhere; }
+.detail { margin: 4px 0; }
+@media print {
+  body { max-width: none; margin: 0; padding: 0; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+}

@@ -1,5 +1,11 @@
 {
   "servers": {
+    "playwright": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@0.0.84", "--browser", "msedge"],
+      "cwd": "${workspaceFolder}"
+    },
     "thea": {
       "type": "stdio",
       "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",

@@ -8,6 +8,8 @@ import pytest
 import main
 from cli import commands
 from sampled_captioner import CaptionResult, SampledContactSheet
+from tools.models.video import Video
+from tools.storage.sqlite_store import SQLiteStore
 
 
 @pytest.mark.parametrize(
@@ -101,9 +103,13 @@ def test_cli_reports_processing_error(monkeypatch):
     assert error.value.code == 1
 
 
-def test_caption_uses_selected_model_context_and_environment_key(tmp_path, monkeypatch):
+def test_caption_uses_selected_model_context_and_environment_key(
+    tmp_path, monkeypatch, catalogue_path
+):
     source = tmp_path / "source.mp4"
     source.write_bytes(b"fake video")
+    with SQLiteStore(str(catalogue_path)) as store:
+        store.save(Video(path=str(source), name=source.name, content_hash="indexed"))
     sheet = tmp_path / "sheet.jpg"
     sample = SampledContactSheet(str(source), str(sheet), (1.0,), 2.0, 176, 144, 0.1)
     result = CaptionResult(str(source), "A boat crosses the sea.", sample, "vision-model")
@@ -155,9 +161,11 @@ def test_caption_rejects_nonpositive_settings_before_processing(field, monkeypat
     captioner.assert_not_called()
 
 
-def test_caption_refuses_existing_contact_sheet(tmp_path):
+def test_caption_refuses_existing_contact_sheet(tmp_path, catalogue_path):
     source = tmp_path / "source.mp4"
     source.write_bytes(b"fake video")
+    with SQLiteStore(str(catalogue_path)) as store:
+        store.save(Video(path=str(source), name=source.name, content_hash="indexed"))
     sheet = tmp_path / "sheet.jpg"
     sheet.write_bytes(b"existing image")
     with pytest.raises(FileExistsError):
@@ -214,6 +222,7 @@ def test_directory_caption_persists_success_and_retains_description_on_failure(
     old.description = "Keep the earlier caption."
     with SQLiteStore(str(catalogue_path)) as store:
         store.save(old)
+        store.save(build_video(str(first)))
 
     def caption_video(**kwargs):
         source = kwargs["source_video_path"]
@@ -272,11 +281,23 @@ def test_index_dispatches_shared_api(monkeypatch):
     operation.assert_called_once_with(
         root="videos",
         limit=3,
-        probe=False,
-        geocode=False,
+        probe=True,
+        geocode=True,
         infer_loc=True,
         report_path="scan.json",
     )
+
+
+def test_index_cli_can_disable_default_probe_and_geocoding(monkeypatch):
+    """Forward explicit opt-outs for both default metadata operations."""
+    operation = Mock(return_value={"saved": 1})
+    monkeypatch.setattr(commands, "index_videos", operation)
+    arguments = vars(
+        main.build_parser().parse_args(["index", "videos", "--no-probe", "--no-geocode"])
+    )
+    main.run_command(arguments.pop("command"), **arguments)
+    assert operation.call_args.kwargs["probe"] is False
+    assert operation.call_args.kwargs["geocode"] is False
 
 
 def test_pipeline_respects_explicit_output_directory(tmp_path, monkeypatch):
@@ -303,7 +324,7 @@ def test_index_api_implies_probe_and_populates_metadata(tmp_path, monkeypatch, c
     probe = Mock(return_value={"format": {"tags": {"location": "+22.5+88.4/"}}, "streams": []})
     monkeypatch.setattr(walkdir, "run_ffprobe", probe)
 
-    result = walkdir.index_videos(str(tmp_path), geocode=True, infer_loc=True)
+    result = walkdir.index_videos(str(tmp_path), probe=False, geocode=True, infer_loc=True)
     assert result["saved"] == result["distinct"] == 1
     assert result["scan"]["probe"] and result["scan"]["complete"]
     assert result["samples"][0]["country"] == "India"
