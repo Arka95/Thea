@@ -1,0 +1,87 @@
+{
+  "start_date": "2026-09-03",
+  "end_date": "2026-09-15",
+  "trip_name": "Ladakh Day-wise Itinerary",
+  "days": [
+    {
+      "date": "2026-09-03",
+      "day_number": 1,
+      "location_base_name": "Srinagar",
+      "accommodation_name": "Sahara Grand Hills",
+      "activities": [
+        {
+          "time_of_day": "morning",
+          "description": "Srinagar airport [34.0, 74.8] arrival\nMeet the driver at the airport parking area and transfer to the hotel. Arrival activities depend on flight timing."
+        },
+        {
+          "time_of_day": "afternoon",
+          "description": "Hotel check-in; standard check-in time is 12-1 pm, with early check-in subject to availability.\nExplore local places or the market independently if desired."
+        },
+        {
+          "time_of_day": "evening",
+          "description": "Dinner and overnight stay at Sahara Grand Hills, Srinagar."
+        }
+      ]
+    },
+    {
+      "date": "2026-09-04",
+      "day_number": 2,
+      "location_base_name": "Kargil",
+      "accommodation_name": "Hotel The White Castle",
+      "activities": [
+        {
+          "time_of_day": "morning",
+          "description": "Srinagar \u2192 Kargil [34.5538522, 76.1348944]\nEarly breakfast, then drive along the Srinagar-Leh Highway via Zoji La Pass."
+        },
+        {
+          "time_of_day": "afternoon",
+          "description": "Visit Dras War Memorial [ 34\u00b025\u203249.945\u2033N, 75\u00b045\u20325.126\u2033E] and its museum.\nContinue the journey to Kargil."
+        },
+        {
+          "time_of_day": "evening",
+          "description": "Check in at Hotel The White Castle.\nRelax, dinner and overnight stay in Kargil."
+        }
+      ]
+    },
+    {
+      "date": "2026-09-05",
+      "day_number": 3,
+      "location_base_name": "Kargil",
+      "accommodation_name": "Hotel The White Castle",
+      "activities": [
+        {
+          "time_of_day": "morning",
+          "description": "Sankoo and Suru Valley day trip\nAfter breakfast, drive towards Sankoo.\nWalk through terraced fields, apricot orchards and villages, including traditional wooden bridges across the Suru River."
+        },
+        {
+          "time_of_day": "afternoon",
+          "description": "Hike to Panikhar Viewpoint (approximately 2 hours) for views of the Nun-Kun twin peaks, glaciers and Suru Valley.\nPicnic by the riverside."
+        },
+        {
+          "time_of_day": "evening",
+          "description": "Stop at Kartse Khar Rock Buddha[34.45, 75.93] on the return journey.\nReturn to Kargil by evening; dinner and overnight stay."
+        }
+      ]
+    },
+    {
+      "date": "2026-09-06",
+      "day_number": 4,
+      "location_base_name": "Leh",
+      "accommodation_name": "Hotel Zanang",
+      "activities": [
+        {
+          "time_of_day": "morning",
+          "description": "Kargil \u2192 Leh via Lamayuru (34.28\u00b0 N, 76.77\u00b0 E)\nBreakfast, then depart by 9 am.\n218 km; approximately 6-7 hours.\nTravel via Mulbek, Namika La and Fotu La."
+        },
+        {
+          "time_of_day": "afternoon",
+          "description": "Visit Lamayuru Monastery (approximately 50-100 m walk from parking).\nSuggested lunch stop: Khaltse.\nVisit Magnetic Hill and Sangam Point en route to Leh.\nRoute reference: Magnetic Hill [34.17, 77.35] and Sangam Point [34.16, 77.33]; timing unspecified."
+        },
+        {
+          "time_of_day": "evening",
+          "description": "Arrive in Leh and check in at Hotel Zanang.\nDinner and overnight stay."
+        }
+      ]
+    }
+  ]
+}
