@@ -69,20 +69,34 @@ class TestSettingsFiles:
         with pytest.raises(json.JSONDecodeError):
             settings._load_raw_settings()
 
-    def test_itinerary_radius_uses_local_override(self, settings_files):
+    @pytest.mark.parametrize(
+        ("name", "getter"),
+        [
+            ("location_accuracy_offset", settings.get_location_accuracy_offset),
+            ("itinerary_location_group_radius_km", settings.get_itinerary_location_group_radius_km),
+        ],
+    )
+    def test_itinerary_radius_uses_local_override(self, settings_files, name, getter):
         """Resolve the matching radius through the existing settings precedence."""
         shared, local = settings_files
-        shared.write_text(json.dumps({"location_accuracy_offset": 10.0}))
-        local.write_text(json.dumps({"location_accuracy_offset": 2.5}))
-        assert settings.get_location_accuracy_offset() == 2.5
+        shared.write_text(json.dumps({name: 10.0}))
+        local.write_text(json.dumps({name: 2.5}))
+        assert getter() == 2.5
 
+    @pytest.mark.parametrize(
+        ("name", "getter"),
+        [
+            ("location_accuracy_offset", settings.get_location_accuracy_offset),
+            ("itinerary_location_group_radius_km", settings.get_itinerary_location_group_radius_km),
+        ],
+    )
     @pytest.mark.parametrize("value", [0, -1, True, "10", float("inf")])
-    def test_invalid_itinerary_radius_rejected(self, settings_files, value):
+    def test_invalid_itinerary_radius_rejected(self, settings_files, value, name, getter):
         """Reject invalid kilometre bounds before matching."""
         shared, _ = settings_files
-        shared.write_text(json.dumps({"location_accuracy_offset": value}))
+        shared.write_text(json.dumps({name: value}))
         with pytest.raises(ValueError, match="positive finite"):
-            settings.get_location_accuracy_offset()
+            getter()
 
     def test_relative_output_independent_of_working_directory(
         self,

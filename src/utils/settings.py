@@ -161,6 +161,14 @@ def get_location_accuracy_offset() -> float:
     return float(value)
 
 
+def get_itinerary_location_group_radius_km() -> float:
+    """Return the positive finite radius for a day's densest recording neighbourhood."""
+    value = _load_raw_settings().get("itinerary_location_group_radius_km", 10.0)
+    if type(value) not in (int, float) or not (math.isfinite(value) and value > 0):
+        raise ValueError("itinerary_location_group_radius_km must be positive finite kilometres.")
+    return float(value)
+
+
 def get_sliced_dir(data_dir: str) -> str:
     """Get the sliced output directory path."""
     return os.path.join(data_dir, SLICED_DIR)

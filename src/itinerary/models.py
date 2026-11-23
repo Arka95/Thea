@@ -1,7 +1,7 @@
 """Define the typed records shared by itinerary extraction and downstream services.
 
 Dataclass construction normalizes dates, coordinates and nested records.
-Validation checks schedule consistency and field types so document extraction,
+Validation checks schedule consistency and field types so HTML loading,
 web enrichment, caption matching and HTML rendering share one data contract.
 Recursive serialization represents dates as ISO strings and records as mappings.
 """
@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import date as Date
 from typing import Any, get_args, get_origin, get_type_hints
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 PERIODS = ("morning", "afternoon", "evening", "night")
@@ -135,58 +135,50 @@ class JsonModel:
 
 @dataclass
 class ItineraryActivity(JsonModel):
-    """Associate one planned activity with a time period and geographic location.
+    """Hold one schedule section, retaining place coordinates inside its description."""
 
-    Activity-specific coordinates let a travelling day represent distinct stops
-    for geographic matching and time-of-day presentation.
-    """
-
-    time_of_day: str = "morning"
+    time_of_day: str | None = None
     description: str = ""
-    location_name: str | None = None
-    coordinates: tuple[float, float] | None = None
 
     def __post_init__(self):
-        """Check the period and text fields, then normalize optional coordinates."""
-        if self.time_of_day not in PERIODS:
-            raise ValueError(f"time_of_day must be one of {PERIODS}.")
+        """Validate an explicit period or an untimed day description without inferring a time."""
+        if isinstance(self.time_of_day, str):
+            self.time_of_day = self.time_of_day.strip().casefold()
+        if self.time_of_day is not None and self.time_of_day not in PERIODS:
+            raise ValueError(f"time_of_day must be one of {PERIODS} or null.")
         _validate_text_fields(self, ("description",))
-        _validate_text_fields(self, ("location_name",), optional=True)
-        self.coordinates = validate_coordinates(self.coordinates)
+
+    @property
+    def locations(self) -> dict[str, tuple[float, float]]:
+        """Read named inline references on demand without adding fields to serialized data."""
+        from itinerary.places import description_locations
+
+        return description_locations(self.description)
 
 
 @dataclass
 class ItineraryDay(JsonModel):
     """Collect a day's schedule, base location and accommodation details.
 
-    Period fields hold the documented plan, activities describe individual
-    stops, and summary holds the day-level plan.
-    The numbered day supports trips whose calendar dates are resolved later.
+    A single activity is the day's Description/Details. Multiple activities
+    represent uniquely labelled morning, afternoon, evening or night sections.
     """
 
     date: Date | None = None
-    morning: str = ""
-    afternoon: str = ""
-    evening: str = ""
-    night: str = ""
     day_number: int = 1
     location_base_name: str | None = None
     location_base_coordinates: tuple[float, float] | None = None
     accommodation_name: str | None = None
-    room_details: str | None = None
     activities: list[ItineraryActivity] = field(default_factory=list)
-    extra_details: dict[str, str] = field(default_factory=dict)
-    summary: str = ""
 
     def __post_init__(self):
         """Normalize the date, coordinates and activities, then validate day metadata."""
         self.date = parse_date(self.date)
         if type(self.day_number) is not int or self.day_number < 1:
             raise ValueError("day_number must be a positive integer.")
-        _validate_text_fields(self, (*PERIODS, "summary"))
         _validate_text_fields(
             self,
-            ("location_base_name", "accommodation_name", "room_details"),
+            ("location_base_name", "accommodation_name"),
             optional=True,
         )
         self.location_base_coordinates = validate_coordinates(self.location_base_coordinates)
@@ -196,55 +188,120 @@ class ItineraryDay(JsonModel):
             item if isinstance(item, ItineraryActivity) else ItineraryActivity(**item)
             for item in self.activities
         ]
-        self.extra_details = _clean_details(self.extra_details)
+        periods = [item.time_of_day for item in self.activities]
+        if len(periods) > 1 and (None in periods or len(set(periods)) != len(periods)):
+            raise ValueError("Multiple activities require unique explicit time_of_day labels.")
+
+    def enrich_activity(self, activity: ItineraryActivity):
+        """Append missing details to the matching section without replacing its existing plan."""
+        target = next(
+            (item for item in self.activities if item.time_of_day == activity.time_of_day), None
+        )
+        if target is None:
+            if activity.time_of_day is None and self.activities:
+                raise ValueError("Choose an explicit period when enriching a timed day.")
+            if len(self.activities) == 1 and self.activities[0].time_of_day is None:
+                target = self.activities[0]
+            else:
+                self.activities.append(activity)
+                return
+        target.description = append_description(target.description, activity.description)
 
 
-@dataclass
-class ItineraryEnrichment(JsonModel):
-    """Attach a sourced activity recommendation or place lookup to a numbered day.
+def append_description(existing: str, addition: str) -> str:
+    """Append a new sourced detail without replacing or repeating existing description text."""
+    return (
+        existing
+        if not addition or addition.casefold() in existing.casefold()
+        else "\n".join(text for text in (existing, addition) if text)
+    )
 
-    Source URLs preserve the evidence used to form a suggestion, while its kind
-    distinguishes proposed activities from geographic reference information.
-    """
 
-    day_number: int
-    description: str
-    source_urls: list[str]
-    kind: str = "recommendation"
-    time_of_day: str | None = None
-    location_name: str | None = None
-    coordinates: tuple[float, float] | None = None
-
-    def __post_init__(self):
-        """Validate the suggestion kind, target period, coordinates and HTTP(S) sources."""
-        if type(self.day_number) is not int or self.day_number < 1:
-            raise ValueError("day_number must be a positive integer.")
-        if self.kind not in {"recommendation", "place_lookup"}:
-            raise ValueError("kind must be recommendation or place_lookup.")
-        if self.time_of_day is not None and self.time_of_day not in PERIODS:
-            raise ValueError("Invalid enrichment time_of_day.")
-        _validate_text_fields(self, ("description",))
-        _validate_text_fields(self, ("location_name",), optional=True)
-        self.coordinates = validate_coordinates(self.coordinates)
-        if not isinstance(self.source_urls, list) or not self.source_urls:
-            raise ValueError("Enrichment requires source_urls.")
-        for url in self.source_urls:
-            if not isinstance(url, str) or urlparse(url).scheme not in {
-                "http",
-                "https",
-            }:
-                raise ValueError("Enrichment sources must be HTTP(S) URLs.")
-            if not urlparse(url).netloc:
-                raise ValueError("Enrichment source URL needs a host.")
+def _legacy_day(data: dict) -> dict:
+    """Fold retired period fields and per-place records into description-only schedule sections."""
+    data = dict(data)
+    data.pop("room_details", None)
+    data.pop("extra_details", None)
+    notes = data.pop("notes", "")
+    summary = data.pop("summary", "") or notes
+    sections = {period: data.pop(period, "") for period in PERIODS}
+    activities = data.get("activities", [])
+    legacy = any(
+        isinstance(item, dict) and set(item) - {"time_of_day", "description"} for item in activities
+    )
+    if any(
+        isinstance(item, dict)
+        and set(item)
+        - {"time_of_day", "description", "location_name", "coordinates", "location_url"}
+        for item in activities
+    ):
+        raise ValueError("Unknown activity field.")
+    if not any(sections.values()) and not legacy:
+        if summary:
+            if not activities:
+                data["activities"] = [{"time_of_day": None, "description": summary}]
+            else:
+                data["activities"] = [dict(item) for item in activities]
+                last = data["activities"][-1]
+                last["description"] = append_description(last.get("description", ""), summary)
+        return data
+    untimed = summary
+    for item in activities:
+        text = item.get("description", "")
+        name, point, url = (
+            item.get("location_name"),
+            item.get("coordinates"),
+            item.get("location_url"),
+        )
+        if name:
+            reference = f"[{name}]({url})" if url else name
+            if point is not None:
+                latitude, longitude = validate_coordinates(point)
+                reference += f" [{latitude}, {longitude}]"
+            text = (
+                re.sub(
+                    re.escape(name),
+                    lambda match, value=reference: value,
+                    text,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+                if name.casefold() in text.casefold()
+                else append_description(text, reference)
+            )
+        period = item.get("time_of_day")
+        if isinstance(period, str):
+            period = period.strip().casefold()
+        if period is None and name:
+            period = next(
+                (key for key, value in sections.items() if name.casefold() in value.casefold()),
+                None,
+            )
+        if period in PERIODS:
+            sections[period] = append_description(sections[period], text)
+        else:
+            untimed = append_description(untimed, text)
+    if any(sections.values()):
+        if untimed:
+            last = next(period for period in reversed(PERIODS) if sections[period])
+            sections[last] = append_description(sections[last], untimed)
+        data["activities"] = [
+            {"time_of_day": period, "description": text}
+            for period, text in sections.items()
+            if text
+        ]
+    else:
+        data["activities"] = [{"time_of_day": None, "description": untimed}] if untimed else []
+    return data
 
 
 @dataclass
 class Itinerary(JsonModel):
-    """Aggregate trip dates, timezone, daily records and sourced suggestions.
+    """Aggregate trip dates, timezone and daily records with directly enriched descriptions.
 
     Nested models provide a consistent representation for extraction, matching
     and presentation. Optional dates and locations support partially specified
-    trips, and validation ties suggestions to their documented days.
+    trips. Enrichment updates these same records rather than a parallel model.
     """
 
     start_date: Date | None = None
@@ -253,7 +310,6 @@ class Itinerary(JsonModel):
     days: list[ItineraryDay] = field(default_factory=list)
     timezone: str | None = None
     extra_details: dict[str, str] = field(default_factory=dict)
-    enrichment: list[ItineraryEnrichment] = field(default_factory=list)
 
     def __post_init__(self):
         """Build nested records and check timezone, day uniqueness and date-range consistency."""
@@ -265,14 +321,10 @@ class Itinerary(JsonModel):
         self.extra_details = _clean_details(self.extra_details)
         if self.timezone is not None:
             ZoneInfo(self.timezone)
-        if not isinstance(self.days, list) or not isinstance(self.enrichment, list):
-            raise TypeError("days and enrichment must be arrays.")
+        if not isinstance(self.days, list):
+            raise TypeError("days must be an array.")
         self.days = [
             day if isinstance(day, ItineraryDay) else ItineraryDay(**day) for day in self.days
-        ]
-        self.enrichment = [
-            item if isinstance(item, ItineraryEnrichment) else ItineraryEnrichment(**item)
-            for item in self.enrichment
         ]
         numbers = [day.day_number for day in self.days]
         dates = [day.date for day in self.days if day.date]
@@ -286,8 +338,6 @@ class Itinerary(JsonModel):
                 or (self.end_date and day.date > self.end_date)
             ):
                 raise ValueError("Day date falls outside the trip date range.")
-        if any(item.day_number not in numbers for item in self.enrichment):
-            raise ValueError("Enrichment must reference an existing day_number.")
 
     @classmethod
     def from_dict(cls, data: dict) -> Itinerary:
@@ -296,26 +346,50 @@ class Itinerary(JsonModel):
             if not isinstance(data, dict):
                 raise TypeError("Itinerary must be a JSON object.")
             data = {key: value for key, value in data.items() if key != "notes"}
-            days = data.get("days")
-            if isinstance(days, list):
-                data["days"] = []
-                for day in days:
-                    if isinstance(day, dict):
-                        day = dict(day)
-                        legacy_notes = day.pop("notes", "")
-                        if not day.get("summary"):
-                            day["summary"] = legacy_notes
-                    data["days"].append(day)
-            return cls(**data)
+            legacy_enrichment = data.pop("enrichment", [])
+            if isinstance(data.get("days"), list):
+                data["days"] = [
+                    _legacy_day(day) if isinstance(day, dict) else day for day in data["days"]
+                ]
+            result = cls(**data)
+            if not isinstance(legacy_enrichment, list):
+                raise TypeError("Legacy enrichment must be an array.")
+            for item in legacy_enrichment:
+                day = next(
+                    (day for day in result.days if day.day_number == item["day_number"]), None
+                )
+                if day is None:
+                    raise ValueError("Legacy enrichment must reference an existing day.")
+                description = item["description"]
+                name = item.get("location_name")
+                point = validate_coordinates(item.get("coordinates"))
+                if name and point:
+                    description = append_description(
+                        description, f"{name} [{point[0]}, {point[1]}]"
+                    )
+                if (
+                    item.get("kind") == "place_lookup"
+                    and name
+                    and day.location_base_name
+                    and name.casefold() == day.location_base_name.casefold()
+                ):
+                    if day.location_base_coordinates is None:
+                        day.location_base_coordinates = point
+                else:
+                    period = item.get("time_of_day")
+                    if period is None and len(day.activities) > 1:
+                        period = next(
+                            (
+                                activity.time_of_day
+                                for activity in day.activities
+                                if name and name.casefold() in activity.description.casefold()
+                            ),
+                            None,
+                        )
+                    day.enrich_activity(ItineraryActivity(period, description))
+            return result
         except (TypeError, KeyError) as error:
             raise ValueError("Invalid itinerary structure or unknown field.") from error
-
-
-def extraction_example() -> dict:
-    """Serialize representative models to keep the LLM's example aligned with the schema."""
-    return Itinerary(days=[ItineraryDay(activities=[ItineraryActivity()])]).to_dict() | {
-        "enrichment": []
-    }
 
 
 def field_label(name: str) -> str:

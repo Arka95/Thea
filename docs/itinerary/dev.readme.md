@@ -2,133 +2,205 @@
 
 [Back to Thea](../../README.md) | [Usage](README.md)
 
-## Ownership and extension points
+## Boundaries
 
-| Component | Contract |
-|-----------|----------|
-| `models.py` | Dataclasses and validation, recursive JSON serialization, native `__dict__`. Documentary facts and sourced enrichment are separate fields. |
-| `documents.py` | Text-only document reading. HTML parsing strips scripts/styles and repeats table-column headers beside their cells; DOCX visits paragraphs/nested tables in order. PDF/DOCX dependencies load only when needed. |
-| `extraction.py` | `StructuredTextBackend` protocol, explicitly selected compatible text backend, `ItineraryExtractor.extractItinerary()` and convenience function. No web enrichment. |
-| `browser_search.py` | Lazy Playwright MCP client, project/parent config discovery, isolated browser lifecycle and bounded DuckDuckGo snippet extraction. A worker event loop supports synchronous and async callers. |
-| `enrichment.py` | `WebSearchProvider` protocol and `ItineraryEnricher`. One search and at most one text request per eligible day, no automatic retries. Source URLs are checked against evidence. |
-| `matching.py` | `MediaCapture` reads stored time/coordinates through read-only catalogue lookup. Pure same-date/haversine matching selects the closest documented place, with periods as reference. Match context retains all fields of the selected day. |
-| `rendering.py`, `templates` | Deterministic escaped HTML with separate page, row and CSS assets; configurable `ItineraryColumn` objects. No model or search access. |
-| `operations.py` | Thin shared CLI/MCP boundary, environment credentials, reusable JSON loading and exclusive new-file persistence. |
+| Responsibility | Implementation | Input / output |
+|----------------|----------------|----------------|
+| Model and compatibility | `models.py` | Mappings become validated `Itinerary`, `ItineraryDay` and `ItineraryActivity` objects |
+| HTML persistence | `rendering.py`, packaged `templates`, `extraction.py` | Typed models become printable HTML; the embedded payload reconstructs the models |
+| Interface adapters | `operations.py`, `src\main.py`, `src\cli\mcp.py` | CLI/MCP parameters become service calls and structured results |
+| Directory composition | `enrichment.py` | Recursive catalogue records supplement a plan and supply recording-only research candidates |
+| CLI web enrichment | `browser_search.py`, `text_backend.py`, `ItineraryEnricher` | Browser snippets and structured text generation become evidence-checked additions |
+| Locations | `places.py` | Text/Maps references become coordinates; optional reverse geocoders supply cached names |
+| Capture matching | `matching.py` | Indexed recording metadata and a trip become a status, candidates and matched-day context |
 
-After successful HTML persistence, `cmd_exportitinerary` deletes only the input
-JSON. An `OSError` during cleanup logs its error type as a warning without
-failing export. HTML rendering/write failures retain the input for recovery.
-Run JSON-dependent captioning, matching or enrichment before exporting.
+Source-document interpretation is owned by the calling assistant/client.
+The application entry `extractItinerary(path)` reads the versioned payload from
+generated HTML/HTM. `load_itinerary()` additionally accepts structured JSON and
+resolves temporary place links. Caption loading uses `extractItinerary()` once
+per file/directory operation.
 
-`src\main.py` owns CLI parsing/dispatch; `src\cli\mcp.py` registers the same
-names/parameters. `SampledCaptioner.caption_video()` optionally accepts a typed
-`Itinerary`; core captioning owns matching and contact-sheet cleanup. CLI loads
-an itinerary once per file/directory operation and passes the configured radius.
-With an itinerary, directory selection and per-file metadata use
-`tools.catalogue.indexed_videos`; existing records supply identity and locale
-directly. A missing file/directory raises an indexing prerequisite error before
-sampling or model calls. The ordinary caption path retains its existing behavior.
+## Model contract
 
-The HTML layout follows the supplied reference's green, alternating-row
-day/hotel/city table, adding a document title and a Night column only when at
-least one day has meaningful night text or activity information. Blank night
-placeholders do not create a column; other time columns are never auto-hidden.
-Hotel/city/room values render without model-property labels. Non-null base
-coordinates render as `Location: latitude, longitude`; null coordinates produce
-no line. Template assets
-are package data; they contain layout only, not the reference's travel content.
-All itinerary values are escaped, including fields added later. Displayed
-columns render in the main table; other populated dataclass fields render in
-the day/trip detail panels. Enrichment is explicitly excluded from the factual
-export. Recommendations need a separate future presentation if desired.
+| Class | Persisted fields |
+|-------|------------------|
+| `Itinerary` | `start_date`, `end_date`, `trip_name`, `days`, `timezone`, trip-level `extra_details` |
+| `ItineraryDay` | `date`, `day_number`, `location_base_name`, `location_base_coordinates`, `accommodation_name`, `activities` |
+| `ItineraryActivity` | `time_of_day`, `description` |
 
-To extend the model, add descriptive dataclass fields/validation and regression
-tests. The extraction example is built from the dataclasses rather than a
-duplicate field list. The HTML detail fallback picks up new fields; change
-columns or template assets only when a specific layout is wanted.
-Day `summary` stores the factual overall plan, including untimed activities;
-extraction keeps unspecified periods empty.
-Matching considers named places across every period and summary on the recording
-date. A unique sourced lookup can supply missing place coordinates; it cannot
-replace them with hotel coordinates. The closest eligible place wins, with
-equal-distance candidates remaining ambiguous. Date/radius checks stay mandatory.
-Summary candidates expose `time_of_day: null`; older JSON defaults to an empty
-summary. Loading legacy JSON moves former day notes into an empty summary and
-discards the removed trip notes field; neither field is exported.
-Use `extra_details` for documentary content outside named fields, rather than
-silently discarding it or accepting arbitrary model-produced object keys.
-Accommodation link/URL/website entries are intentionally discarded during model
-construction, including when loading older JSON. Extraction also instructs the
-model to omit them; source-document links do not become stored itinerary fields.
+One untimed activity uses `time_of_day: null`; multiple activities require unique
+explicit periods. A section can contain several places. The computed
+`activity.locations` maps inline names to coordinates without adding JSON fields.
+Anonymous coordinate pairs remain eligible for matching.
 
-Extraction accepts up to 120,000 source characters. Local format readers recover
-text, headings, lists and table labels; the complete document goes to the selected
-text endpoint in one request. The LLM interprets arbitrary layouts and maps facts
-into the dataclass-derived response schema, which requires every field and at
-least one day. Explicit day numbers are preserved; unnumbered documented days
-are numbered in source order. Untimed activities remain in the day summary.
-No source-template field assignment or heading-based request splitting occurs.
-Custom text backends accept the keyword-only `schema` argument to `generate_object`.
+`str(model)` emits JSON; `to_dict()` recursively produces JSON-ready values.
+Native `__dict__` retains dates and nested objects. `Itinerary.from_dict()`
+validates dates, ranges, timezone, day uniqueness and structure.
+Legacy summaries, period fields, place activities and enrichment lists migrate
+into descriptions. Retired room/day-detail fields and accommodation links are
+discarded during loading.
 
-The endpoint context window must accommodate the source, schema and generated
-itinerary; the character limit is not a model-context guarantee. Extraction
-rejects malformed JSON, truncated responses, empty itineraries, duplicate days,
-invalid fields, enrichment and contradictory date ranges. Structural validation
-does not establish complete or faithful extraction of source facts.
+This example loads, inspects and renders the shared model directly:
 
-Legacy DOC conversion uses an isolated temporary LibreOffice profile and
-temporary DOCX, a 60-second timeout and no source modifications. Tests fake the
-converter. Existing LibreOffice is optional; do not install it or run a real
-converter as a unit check.
+```python
+from itinerary import Itinerary, extractItinerary
+from itinerary.rendering import ItineraryHtmlRenderer
 
-Web snippets are evidence for suggestions, not authoritative proof. Only named
-documentary locations, including places in day descriptions, can receive place lookups. Missing periods can receive
-recommendations; actual attendance, dates and bookings cannot be recovered from
-public sources. Enrichment is explicit and writes a new artifact. Text-provider
-credentials are read from the named environment variable at the boundary.
-Browser search reuses only the selected `playwright` stdio launch entry; it adds
-`--isolated` and `--headless` to an owned process per query. Configuration is read
-without modification; `${workspaceFolder}` resolves against its workspace.
-The project entry pins `@playwright/mcp@0.0.84`; the older workspace-local alpha
-does not support the required isolation flag. Its Windows configuration uses
-installed Edge rather than requiring a Chrome download. The SDK receives a
-`stdio_client` transport, not server parameters directly.
-Attached-browser/HTTP server configurations are rejected because browser cleanup
-belongs to the research session.
+trip = extractItinerary(r"C:\trips\trip.html")
+restored = Itinerary.from_dict(trip.to_dict())
+json_text = str(restored)
+native_attributes = restored.__dict__
+html = ItineraryHtmlRenderer().render(restored)
+```
 
-The optional MCP SDK loads when research starts. Tool discovery requires
-`browser_navigate`, `browser_evaluate` and `browser_close`. Evaluation reads
-result rows into a small JSON object; both structured and Markdown-wrapped MCP
-results are accepted. Redirects resolve to HTTP(S) source links, duplicate links
-are removed, and five results are retained. Human challenges stop enrichment with
-an explicit error. Unexpected layouts also fail rather than returning an
-apparently successful empty search. Single-cause SDK exception groups expose
-their underlying error at the synchronous boundary.
-The query budget is 30 seconds; browser close gets up to five seconds during
-cleanup. The transport context releases the owned server on success or failure.
-An independent worker event loop avoids nesting `asyncio.run()` inside MCP
-callers. Search results are snippets; the adapter does not open linked articles.
+## HTML and persistence
 
-The canonical video table is unchanged. `MediaCapture.from_video()` reads only
-indexed `creation_time`, `latitude` and `longitude`; missing records require an
-explicit `index` operation. Missing fields remain unresolved. The catalogue
-keeps one timestamp and no provenance fields, so stored filesystem-time or
-approximate-coordinate fallbacks can affect matching. The read-only lookup
-neither migrates schemas nor creates records. A future media-folder reconstructor
-should consume separate capture
-observations and produce the same `Itinerary`, with provenance/confidence for
-inferred stops and user review before replacing any existing itinerary.
+The renderer selects columns from activity structure, escapes field values and
+uses separate page, row and CSS assets. `ItineraryColumn("description", "Details")`
+selects a custom description heading. Description and period layouts are mutually
+exclusive; single untimed days span a mixed table's schedule cells. Additional
+populated model fields feed detail panels.
+
+Exactly one `script#thea-itinerary` of type `application/json` contains
+`{"version": 1, "itinerary": ...}`. Script-sensitive characters are JSON-escaped.
+The payload is authoritative and independent of the visible layout.
+Missing, duplicate, malformed or unsupported payloads fail explicitly.
+
+`cmd_exportitinerary` loads JSON/generated HTML, renders and creates a new file
+exclusively. Only after successful persistence does it delete an input JSON.
+Cleanup errors warn without failing the completed export. HTML sources and JSON
+needed after a failed render/write remain intact.
+
+## MCP orchestration
+
+CLI-backed tools share `main.run_command`; MCP `enrichitinerary` is a separate
+adapter with its own parameters. Its process-local lock covers preparation.
+HTML loading and optional `prepare_directory_enrichment()` return `itinerary`,
+recording-only `confirmed_visits` and the enrichment prompt text.
+
+The MCP prompt `formatitinerary` reads
+`.github\prompts\format-itinerary.prompt.md` and appends optional source text.
+It supplies schema/editing guidance; the calling client provides document access.
+`.github\prompts\enrich-itinerary.prompt.md` guides the same assistant's targeted
+research through available tools, including configured Exa or Playwright.
+JSON preparation is followed by the existing export operation.
+The [MCP guide](../mcp/README.md) owns tool parameters and client configuration.
+
+## Directory composition and evidence
+
+`enrichFromDirectory()` returns an `Itinerary`.
+`prepare_directory_enrichment()` uses the same catalogue read/composition and
+also returns a `DirectoryEnrichment` object with separate `confirmed_visits`.
+Recording-only days are constructed independently of the supplied plan, so
+planned locations are not promoted to confirmed visits and overlapping
+recorded/planned locations retain their evidence.
+
+| Stage | Rule | Result |
+|-------|------|--------|
+| Catalogue selection | Escaped, separator-bounded recursive lookup through `indexed_videos` | Existing records; absent roots report the indexing prerequisite |
+| Date selection | Filter by supplied bounds; select the longest consecutive run unless both bounds are supplied, earliest on ties | Dated days within the selected range |
+| Daily base | Count neighbours around each observed seed using the configured radius, including duplicates/return visits | Exact densest seed; earliest wins ties |
+| Stop grouping | Sort recordings chronologically; accept a new anchor at least 10 km from the previous anchor | Period-grouped coordinate references |
+| Merge | Copy the plan and append missing details; preserve hotels and supplied coordinates | Supplemented plan plus separate recorded evidence |
+
+Both supplied date bounds permit gaps. Invalid timestamps are ignored; no usable
+dates fail. Undated plan days match by day number. An itinerary timezone converts
+aware recordings; `capture_timezone` resolves naive values. Without a trip
+timezone, indexed wall dates/hours remain unchanged.
+Base clustering and chronological stop distance are independent. Base selection
+retains an observed point rather than averaging or chaining a route together.
+
+This call composes from indexed metadata with network naming disabled:
+
+```python
+from itinerary import enrichFromDirectory
+
+trip = enrichFromDirectory(r"C:\videos\trip", reverse_geocoder=False)
+```
+
+## Place resolution and reverse geocoding
+
+Maps links take precedence over adjacent decimal, hemisphere or DMS coordinates.
+Numeric place-pin/search/destination data resolve locally. Share links follow at
+most five redirects restricted to recognized HTTPS Maps hosts, with a 10-second
+transport timeout and 256 KiB response cap. Camera centres are excluded.
+Unresolved Maps links fail explicitly; accepted links become
+`Place [latitude, longitude]`. Other URLs retain their labels while being removed
+from persisted descriptions. Results are reused within one resolution operation.
+
+### Reverse geocoding
+
+The default provider selects Geoapify when `THEA_GEOAPIFY_API_KEY` exists,
+otherwise Nominatim with a missing-key/provider warning. Explicit
+`reverse_geocoder=False` disables naming. Lookup failures retain GPS and leave
+names unresolved; configured-provider failures do not switch providers.
+
+| Provider | Request behavior | Cache identity |
+|----------|------------------|----------------|
+| `GeoapifyReverseGeocoder` | At most 1,000 unique points per job; five-second polling, 120-second budget; join results by original query coordinates | Provider/language and original coordinates |
+| `NominatimReverseGeocoder` | Sequential requests under a process-wide lock, at least 15 seconds apart; identifying User-Agent required | Provider/language/endpoint and original coordinates |
+
+Both adapters use `data_dir\places.sqlite3`, independently of the video catalogue;
+`cache_path` overrides it. Successful chunks and null no-match results are cached;
+failed lookups are not. Names replace coordinate-only lines, preserving exact GPS
+and unambiguous per-section names. Text attribution is persisted; the renderer
+adds static provider/data links outside the embedded JSON.
+Public-service use follows the
+[Nominatim policy](https://operations.osmfoundation.org/policies/nominatim/);
+custom endpoints and explicit provider instances support alternative services.
+
+## CLI web enrichment
+
+The CLI selects the project's then the parent workspace's `playwright` stdio
+entry, or an explicit `browser_mcp_config`. Both `servers` and `mcpServers`
+are accepted. Workspace variables resolve against the selected configuration.
+Each query adds `--isolated --headless`, discovers navigation/evaluation/close
+tools, reads up to five DuckDuckGo results, then closes its owned session.
+The query budget is 30 seconds; cleanup has up to five seconds.
+Attached-browser/HTTP launch entries, human challenges and unexpected layouts
+fail explicitly. A worker event loop bridges synchronous and async callers.
+
+`ItineraryEnricher` supplies snippets to a caller-selected structured text backend.
+Evidence URLs must occur in the retrieved results. Accepted details append to
+descriptions, coordinate lookups fill missing locations, and recommendations
+target missing sections. Existing plans/coordinates remain authoritative.
+Evidence URLs are transient; text credentials are read from the named environment
+variable at the interface boundary. The enriched JSON is saved after completion.
+
+## Matching and caption integration
+
+`MediaCapture.from_video()` reads existing catalogue time/GPS.
+`ItineraryMatcher` converts recording time to the trip's date/period and applies
+same-date haversine matching. Periods are reference metadata. Local buckets are
+morning 05:00-11:59, afternoon 12:00-16:59, evening 17:00-21:59 and night
+22:00-04:59; after midnight keeps its calendar date.
+
+All coordinate pairs in nonempty same-date descriptions are considered.
+Any resolved stop disables base fallback, even if outside the radius.
+Otherwise the day's base and plan supply city-level context.
+The nearest candidates are compared at the stored three-decimal kilometre
+precision; ties remain ambiguous. A unique match carries trip metadata and all
+fields of the selected day into caption context.
+
+Caption adapters load HTML once and pass the typed trip to the core captioner.
+Explicit start-date/timezone overrides may fill missing values; conflicts fail
+before sampling. Itinerary-assisted batches select existing SQLite members and
+reuse their identity/locale. Catalogue fallback timestamps or approximate GPS
+remain subject to the [catalogue metadata contract](../tools/README.md#stored-metadata).
 
 ## Validation
 
-Run this command for mocked module, shared-interface and caption tests:
+This command exercises itinerary units and their CLI/MCP/caption boundaries:
 
 ```powershell
 python -m pytest src\itinerary\tests src\cli\tests src\sampled_captioner\tests -q
 ```
 
-PDF/DOCX reader units require their optional libraries; those cases skip if the
-extra is absent. Tests use synthetic text/documents, fake HTTP/LLM responses and
-temporary SQLite capture records and fake document conversion. Browser units fake MCP clients to cover tool discovery,
-result formats, redirects, failures and cleanup. Live search, model extraction
-quality and rendering in a browser remain separately requested acceptance checks.
+Units use synthetic itineraries, temporary SQLite records, fake HTTP/text
+backends and in-process MCP clients. They cover schema/HTML round trips, legacy
+migrations, Maps precedence, directory selection/evidence separation, provider
+caching/timing/failures, matching outcomes and caption loading.
+Browser tests fake tool discovery, result formats, challenges and cleanup.
+Canonical timed/narrative fixtures round-trip to byte-identical HTML.
+Live provider requests, media/model execution and visual browser inspection
+are separate acceptance checks.

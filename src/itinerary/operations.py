@@ -10,24 +10,33 @@ from __future__ import annotations
 import json
 import logging
 import os
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
 from itinerary.browser_search import PlaywrightMcpWebSearch
 from itinerary.enrichment import ItineraryEnricher
-from itinerary.extraction import ItineraryExtractor, OpenAICompatibleTextBackend
+from itinerary.extraction import extractItinerary
 from itinerary.matching import ItineraryMatcher, MediaCapture
-from itinerary.models import Itinerary
+from itinerary.models import Itinerary, parse_date
+from itinerary.places import resolve_itinerary_places
 from itinerary.rendering import ItineraryHtmlRenderer
+from itinerary.text_backend import OpenAICompatibleTextBackend
 from utils.settings import get_location_accuracy_offset, resolve_data_dir
 
 logger = logging.getLogger("thea")
 
 
 def load_itinerary(path: str) -> Itinerary:
-    """Read UTF-8 JSON and reconstruct its validated itinerary models for reuse."""
-    with Path(path).expanduser().open(encoding="utf-8-sig") as handle:
-        return Itinerary.from_dict(json.load(handle))
+    """Load generated HTML or structured JSON into validated models without inference."""
+    source = Path(path).expanduser()
+    if source.suffix.lower() in {".html", ".htm"}:
+        return extractItinerary(path)
+    if source.suffix.lower() != ".json":
+        raise ValueError("Use Thea-generated HTML or structured itinerary JSON.")
+    return resolve_itinerary_places(
+        Itinerary.from_dict(json.loads(source.read_text(encoding="utf-8-sig")))
+    )
 
 
 def _output_path(path: str | None, suffix: str) -> Path:
@@ -50,10 +59,10 @@ def _save(path: Path, text: str):
         handle.write(text)
 
 
-def _backend(args, *, model: str | None = None):
+def _backend(args):
     """Create a text-backend adapter from endpoint arguments and an environment credential."""
     return OpenAICompatibleTextBackend(
-        model=model if model is not None else args.model,
+        model=args.model,
         base_url=args.base_url,
         api_key=os.environ.get(args.api_key_env),
         timeout_sec=args.timeout_sec,
@@ -61,36 +70,32 @@ def _backend(args, *, model: str | None = None):
 
 
 def load_caption_itinerary(args) -> Itinerary:
-    """Load supplied JSON or extract a document into the captioner's typed context.
+    """Load generated HTML once for the complete caption batch without inference.
 
-    Document extraction uses the selected text model on the caption endpoint
-    and keeps its structured result in memory for the entire caption batch.
+    HTML preserves the complete class payload and needs no text model. The same
+    typed result stays in memory across the entire caption batch.
     """
-    if Path(args.itinerary).suffix.lower() == ".json":
-        return load_itinerary(args.itinerary)
-    return ItineraryExtractor(
-        _backend(args, model=args.itinerary_model or args.model)
-    ).extractItinerary(
-        args.itinerary,
-        start_date=args.itinerary_start_date,
-        timezone=args.itinerary_timezone,
-    )
+    itinerary = extractItinerary(args.itinerary)
+    start = parse_date(args.itinerary_start_date)
+    if start:
+        if itinerary.start_date and itinerary.start_date != start:
+            raise ValueError("Supplied start date conflicts with the document.")
+        itinerary.start_date = start
+        for day in itinerary.days:
+            expected = start + timedelta(days=day.day_number - 1)
+            if day.date and day.date != expected:
+                raise ValueError("Supplied start date conflicts with a documented day.")
+            day.date = expected
+    if args.itinerary_timezone:
+        if itinerary.timezone and itinerary.timezone != args.itinerary_timezone:
+            raise ValueError("Supplied timezone conflicts with the document.")
+        itinerary.timezone = args.itinerary_timezone
+    return Itinerary.from_dict(itinerary.to_dict())
 
 
 def cmd_extractitinerary(args, config):
-    """Run document extraction and save its typed result as reusable JSON.
-
-    The response includes both the artifact path and structured fields so CLI
-    and MCP callers can continue with rendering, enrichment or matching.
-    """
-    output = _output_path(args.output_path, ".json")
-    itinerary = ItineraryExtractor(_backend(args)).extractItinerary(
-        args.path,
-        start_date=args.start_date,
-        timezone=args.timezone,
-    )
-    _save(output, str(itinerary))
-    return {"output": str(output), "itinerary": itinerary.to_dict()}
+    """Return the embedded itinerary from generated HTML without creating an artifact."""
+    return {"itinerary": extractItinerary(args.path).to_dict()}
 
 
 def cmd_exportitinerary(args, config):
@@ -102,18 +107,19 @@ def cmd_exportitinerary(args, config):
     output = _output_path(args.output_path, ".html")
     itinerary = load_itinerary(args.path)
     _save(output, ItineraryHtmlRenderer().render(itinerary))
-    try:
-        Path(args.path).expanduser().unlink(missing_ok=True)
-    except OSError as error:
-        logger.warning("Itinerary JSON cleanup failed (%s).", type(error).__name__)
+    if Path(args.path).suffix.lower() == ".json":
+        try:
+            Path(args.path).expanduser().unlink(missing_ok=True)
+        except OSError as error:
+            logger.warning("Itinerary JSON cleanup failed (%s).", type(error).__name__)
     return {"output": str(output)}
 
 
 def cmd_enrichitinerary(args, config):
-    """Load a trip, generate sourced web suggestions and save the enriched JSON.
+    """Load a trip, fill activity/day details from web evidence and save new JSON.
 
     Playwright supplies public search snippets through the workspace MCP config.
-    The text endpoint interprets those snippets into separately cited suggestions.
+    The text endpoint proposes additions applied directly to the typed itinerary.
     """
     output = _output_path(args.output_path, ".json")
     itinerary = load_itinerary(args.path)

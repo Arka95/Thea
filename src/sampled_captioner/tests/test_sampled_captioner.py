@@ -77,7 +77,7 @@ def test_caption_uses_only_unique_itinerary_matches(tmp_path, monkeypatch, match
     """Expose planned context only after a unique recording metadata match."""
     from datetime import datetime
 
-    from itinerary import Itinerary, ItineraryDay
+    from itinerary import Itinerary, ItineraryActivity, ItineraryDay
     from itinerary.matching import MediaCapture
 
     itinerary = Itinerary(
@@ -85,9 +85,9 @@ def test_caption_uses_only_unique_itinerary_matches(tmp_path, monkeypatch, match
         days=[
             ItineraryDay(
                 date="2026-09-03",
-                morning="Market walk",
-                summary="Explore the old town",
-                extra_details={"Access": "Steep steps"},
+                activities=[
+                    ItineraryActivity("morning", "Market walk\nExplore the old town\nSteep steps")
+                ],
                 location_base_name="Leh",
                 location_base_coordinates=(34.15, 77.58),
             )

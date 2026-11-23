@@ -47,29 +47,63 @@ CLI invocation when developing inside Thea.
   are visually verified. No custom SQL/client-side selection loop is needed.
   Results include all retained fields and array-valued `tags`; `score` and
   `exists` are computed, never stored. Search is read-only.
-- Extract itinerary: `extractitinerary({"path": "C:\\trips\\source.html", "model": "your-text-model", "timezone": "Asia/Kolkata"})`.
-  Text-only HTML/PDF/DOCX/DOC/TXT/MD input; no OCR. Requires an existing text
-  endpoint. Returns a new reusable JSON artifact and the structured itinerary.
+- Extract itinerary: `extractitinerary({"path": "C:\\trips\\trip.html"})`.
+  Reads the embedded class data from Thea-generated HTML/HTM and returns the
+  structured itinerary. No model, network access or output file. Source
+  PDF/DOC documents are interpreted by the calling assistant through the
+  formatitinerary prompt, not by application code.
 - Format itinerary: `exportitinerary({"path": "C:\\trips\\trip.json"})`.
   Generates printable HTML using only documented facts, without inference.
   Successful export deletes the input JSON; cleanup failures only log a warning.
-  Complete JSON-dependent matching, captioning and enrichment before exporting.
-- Enrich itinerary: `enrichitinerary({"path": "C:\\trips\\trip.json", "model": "your-text-model"})`.
-  Uses the existing project/parent workspace Playwright MCP stdio configuration,
-  optionally selected by `browser_mcp_config`, with isolated browser searches.
-  Recommendations and place lookups stay separate from factual fields.
-- Match itinerary: `matchitinerary({"path": "C:\\videos\\clip.mp4", "itinerary": "C:\\trips\\trip.json"})`.
+  The HTML retains versioned class data for matching/captioning after JSON cleanup.
+  Clients supply generated files unedited; older HTML needs re-export.
+- Assistant formatting prompt (MCP only): discover/get prompt `formatitinerary`,
+  optionally passing source text in `itinerary`. This is a prompt, not a tool.
+  Follow its sample JSON and professional editing/location instructions.
+  The calling assistant reads user attachments, verifies applicable coordinates,
+  generates only the expected itinerary JSON and saves it to a new file. Choose
+  coherent period sections or one untimed description naturally for each day;
+  isolated time references do not require slots. Then call the existing
+  exportitinerary tool to render HTML; never generate or patch HTML/CSS yourself.
+  Preserve facts and conflicts; never guess missing coordinates or copy fictional
+  example content. Successful export deletes the intermediate JSON. The prompt
+  itself does not process documents, write files or call another model. There is
+  no corresponding CLI command.
+- Enrich itinerary: `enrichitinerary({"path": "C:\\trips\\trip.html"})`.
+  Returns itinerary JSON, separate directory-confirmed `confirmed_visits`, and
+  research instructions for the calling assistant; no separate model endpoint.
+  Supply HTML plus optional `directory` to supplement the plan. Recorded dates
+  and GPS supply visit evidence and become primary research candidates;
+  planned-only stops remain planned. A directory alone in `path` can establish
+  the initial itinerary. Directory inputs require prior indexing and share
+  enrichFromDirectory composition; capture_timezone resolves naive recording times,
+  and reverse_geocode=false disables network naming. Update verified missing
+  details using available research MCPs, such as configured Exa search/page-fetch
+  tools or Playwright for browser interaction. Render the updated JSON through
+  exportitinerary.
+  Follow formatitinerary's class/editing rules.
+  CLI `thea enrichitinerary --model ...` is a separate endpoint-based operation,
+  not the MCP enrichment path.
+- Match itinerary: `matchitinerary({"path": "C:\\videos\\clip.mp4", "itinerary": "C:\\trips\\trip.html"})`.
   Reads indexed capture time/coordinates. Missing SQLite records require an
   explicit `index` call first; use `probe=True` to collect available metadata.
-  Caption also accepts an optional itinerary JSON path;
-  only a unique closest same-date GPS match supplies planned context. Itinerary
+  Caption accepts only generated itinerary HTML, without text-model extraction.
+  Invalid HTML and other input formats fail before inference.
+  Only a unique closest same-date GPS match supplies planned context. Itinerary
   time periods are references, not matching gates; all descriptions on that
   date are eligible. Complete matched-day fields reach the caption prompt.
   Distance radius is
   configured by `location_accuracy_offset` in kilometres (default 10).
   Itinerary-assisted directory captioning selects only indexed video records.
   `capture_timezone` must be explicit for naive indexed recording times.
-  Generating an itinerary from a media directory is not implemented.
+  Directory composition is a Python API: `itinerary.enrichFromDirectory(root, itinerary=None)`.
+  It reads SQLite, selects the longest consecutive date run unless outer trip dates
+  are supplied, and uses the densest daily GPS neighbourhood for missing bases.
+  `itinerary_location_group_radius_km` configures that neighbourhood (default 10 km).
+  Names use Geoapify when `THEA_GEOAPIFY_API_KEY` exists, otherwise logged Nominatim
+  fallback with caching/rate limits. Failed lookups retain coordinates and leave
+  unresolved names blank; `reverse_geocoder=False` explicitly disables network naming.
+  MCP enrichitinerary exposes this directory operation; there is no directory CLI.
 
 Persist only the slim organizing schema: identity, device, basic video properties,
 description, user-managed tags and the five requested location fields.

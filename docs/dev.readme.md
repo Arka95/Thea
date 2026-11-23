@@ -100,7 +100,7 @@ See [catalogue behavior](tools/README.md).
 | `src\merger`, `src\cropandpan` | Independent FFmpeg transformations | [Merger](merger/dev.readme.md), [crop/pan](cropandpan/dev.readme.md) |
 | `src\tools` | Catalogue model, storage, metadata, geocoding and search | [Catalogue](tools/dev.readme.md) |
 | `src\sampled_captioner` | Frame sampling and injectable vision backend | [Captioner](sampled_captioner/dev.readme.md) |
-| `src\itinerary` | Typed itineraries, document extraction, HTML rendering, sourced enrichment and capture matching | [Itineraries](itinerary/dev.readme.md) |
+| `src\itinerary` | Typed itineraries, generated-HTML loading/rendering, sourced enrichment and capture matching | [Itineraries](itinerary/dev.readme.md) |
 | `src\utils` | Shared configuration, paths, media helpers, logging and metrics | [Utilities](utils/dev.readme.md) |
 | `src\<module>\tests` | Deterministic unit tests for that module | [Validation](#validation) |
 | `src\integration_tests` | Opt-in real media/GPU/dataset checks and tracked fixtures | [Validation](#validation) |

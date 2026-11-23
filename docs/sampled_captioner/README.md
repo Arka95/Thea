@@ -43,7 +43,7 @@ Existing descriptions survive inference failures; explicit contact-sheet and
 sampling-video paths are single-file options only.
 No automatic JPEG remains after an ordinary caption attempt.
 
-Optional `--itinerary JSON` supplies a saved [structured itinerary](../itinerary/README.md).
+Optional `--itinerary HTML` supplies a [Thea-generated itinerary](../itinerary/README.md).
 The core captioner checks indexed recording time/coordinates, itinerary date/timezone
 and a configurable 10 km radius before adding planned context. Ambiguous or
 incomplete matches supply no itinerary prompt context; results report

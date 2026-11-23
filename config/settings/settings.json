@@ -2,5 +2,6 @@
   "data_dir": "data",
   "data_collection": true,
   "reencode": false,
-  "location_accuracy_offset": 10.0
+  "location_accuracy_offset": 10.0,
+  "itinerary_location_group_radius_km": 10.0
 }

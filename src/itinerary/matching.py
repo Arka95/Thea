@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from itinerary.models import PERIODS, Itinerary, JsonModel, validate_coordinates
+from itinerary.models import Itinerary, JsonModel, validate_coordinates
+from itinerary.places import description_coordinates
 
 
 @dataclass(frozen=True)
@@ -110,7 +111,7 @@ class ItineraryMatcher:
     """Associate a recording with the closest planned location on its local date.
 
     Activity coordinates provide stop-specific matches; day-base coordinates
-    support days without activity-level places. Periods are reference information,
+    support days without any resolved activity-level coordinates. Periods are reference information,
     not exclusion gates. Equally close locations remain ambiguous.
     """
 
@@ -150,74 +151,36 @@ class ItineraryMatcher:
             if day.date != local_time.date():
                 continue
             activities = [item for item in day.activities if item.description.strip()]
-            period_plan = getattr(day, period).strip()
-            entries = (
-                [
-                    (
-                        item.description,
-                        item.location_name,
-                        item.coordinates,
-                        "activity",
-                        item.time_of_day,
-                    )
-                    for item in activities
-                ]
-                if activities
-                else [
-                    (
-                        period_plan
-                        or day.summary.strip()
-                        or "\n".join(getattr(day, name) for name in PERIODS if getattr(day, name)),
-                        day.location_base_name,
-                        day.location_base_coordinates,
-                        "base",
-                        period if period_plan else None,
-                    )
-                ]
-            )
-            represented = {item.location_name for item in activities}
-            descriptions = [(name, getattr(day, name)) for name in PERIODS] + [(None, day.summary)]
-            for lookup in itinerary.enrichment:
-                if (
-                    lookup.kind != "place_lookup"
-                    or lookup.day_number != day.day_number
-                    or not lookup.location_name
-                    or lookup.location_name in represented
-                ):
-                    continue
-                mentions = [
-                    (name, text)
-                    for name, text in descriptions
-                    if lookup.location_name.casefold() in text.casefold()
-                ]
-                if mentions:
-                    planned_period, description = mentions[0]
-                    entries.append(
-                        (
-                            description,
-                            lookup.location_name,
-                            None,
-                            "activity",
-                            planned_period,
-                        )
-                    )
-                    represented.add(lookup.location_name)
-            for description, location, point, scope, planned_period in entries:
-                lookups = (
-                    [
-                        item
-                        for item in itinerary.enrichment
-                        if item.kind == "place_lookup"
-                        and item.day_number == day.day_number
-                        and item.location_name == location
-                        and item.coordinates is not None
-                    ]
-                    if point is None and location
-                    else []
+            entries = [
+                (
+                    item.description,
+                    next((name for name, value in item.locations.items() if value == point), None),
+                    point,
+                    "activity",
+                    item.time_of_day,
                 )
-                lookup_points = {item.coordinates for item in lookups}
-                if point is None and len(lookup_points) == 1:
-                    point = next(iter(lookup_points))
+                for item in activities
+                for point in description_coordinates(item.description)
+            ]
+            period_plan = next(
+                (item.description for item in activities if item.time_of_day == period), ""
+            )
+            entries.append(
+                (
+                    (period_plan if not entries else "")
+                    or "\n".join(item.description for item in activities),
+                    day.location_base_name,
+                    day.location_base_coordinates,
+                    "base",
+                    period if period_plan and not entries else None,
+                )
+            )
+            has_place_coordinates = False
+            for description, location, point, scope, planned_period in entries:
+                if scope == "base" and has_place_coordinates:
+                    continue
+                if scope == "activity" and point is not None:
+                    has_place_coordinates = True
                 if not point or not description:
                     continue
                 distance = distance_km(coordinates, point)
@@ -232,7 +195,7 @@ class ItineraryMatcher:
                             "location_name": location,
                             "location_scope": scope,
                             "distance_km": round(distance, 3),
-                            "location_source": "web_lookup" if lookups else "document",
+                            "location_source": "itinerary",
                         }
                     )
         if not candidates:
@@ -248,11 +211,6 @@ class ItineraryMatcher:
         context = itinerary.to_dict()
         context["days"] = [
             day for day in context["days"] if day["day_number"] == candidates[0]["day_number"]
-        ]
-        context["enrichment"] = [
-            item
-            for item in context["enrichment"]
-            if item["day_number"] == candidates[0]["day_number"] and item["kind"] == "place_lookup"
         ]
         return ItineraryMatch(
             "matched",

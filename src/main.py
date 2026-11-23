@@ -638,13 +638,7 @@ Examples:
         "--timestamp-in-metadata", action="store_true", help="Omit time of day from the caption"
     )
     p.add_argument("--context", help="Additional trusted caption context")
-    p.add_argument(
-        "--itinerary", help="Optional itinerary document (DOC/DOCX, HTML, PDF, TXT/MD) or JSON"
-    )
-    p.add_argument(
-        "--itinerary-model",
-        help="Text model for document extraction on the same endpoint (default: --model)",
-    )
+    p.add_argument("--itinerary", help="Optional Thea-generated itinerary HTML")
     p.add_argument("--itinerary-start-date", help="Trip start date for numbered days, YYYY-MM-DD")
     p.add_argument("--itinerary-timezone", help="Trip IANA timezone, e.g. Asia/Kolkata")
     p.add_argument(
@@ -653,16 +647,20 @@ Examples:
     )
 
     for command, help_text in (
-        ("extractitinerary", "Extract text-document itinerary facts into reusable JSON"),
-        ("enrichitinerary", "Add separate sourced web suggestions to an itinerary JSON"),
+        ("extractitinerary", "Read embedded itinerary data from Thea-generated HTML"),
+        ("enrichitinerary", "Fill itinerary activity descriptions and missing coordinates"),
         ("exportitinerary", "Format itinerary JSON as printable HTML without inference"),
     ):
         p = subparsers.add_parser(command, help=help_text)
         p.add_argument(
-            "path", help="Source document" if command == "extractitinerary" else "Itinerary JSON"
+            "path",
+            help=(
+                "Thea-generated HTML" if command == "extractitinerary" else "Itinerary HTML or JSON"
+            ),
         )
-        p.add_argument("--output-path", help="New output file (default: data_dir itineraries)")
-        if command in {"extractitinerary", "enrichitinerary"}:
+        if command != "extractitinerary":
+            p.add_argument("--output-path", help="New output file (default: data_dir itineraries)")
+        if command == "enrichitinerary":
             p.add_argument("--model", required=True, help="Text model served by the endpoint")
             p.add_argument("--base-url", default="http://localhost:1234/v1", help="Text endpoint")
             p.add_argument(
@@ -671,9 +669,6 @@ Examples:
                 help="API key environment variable",
             )
             p.add_argument("--timeout-sec", type=int, default=120, help="Text request timeout")
-        if command == "extractitinerary":
-            p.add_argument("--start-date", help="Explicit trip start date, YYYY-MM-DD")
-            p.add_argument("--timezone", help="Explicit IANA timezone, e.g. Asia/Kolkata")
         if command == "enrichitinerary":
             p.add_argument(
                 "--browser-mcp-config",
@@ -684,7 +679,7 @@ Examples:
         "matchitinerary", help="Match indexed recording time/coordinates to itinerary"
     )
     p.add_argument("path", help="Original video path")
-    p.add_argument("--itinerary", required=True, help="Structured itinerary JSON")
+    p.add_argument("--itinerary", required=True, help="Thea-generated itinerary HTML or JSON")
     p.add_argument("--capture-timezone", help="IANA timezone for naive indexed recording time")
 
     p = subparsers.add_parser("index", help="Index video metadata (alias of thea-index)")

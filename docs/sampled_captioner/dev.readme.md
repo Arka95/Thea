@@ -28,8 +28,12 @@ Prompts receive indexed country/state; provenance is not a persisted field.
 An optional typed itinerary adds a separate planned-context section only after
 the core's unique closest same-date coordinate match. Planned periods do not
 exclude places. The prompt receives trip metadata and all matched-day fields,
-including the summary and other descriptions as background. Matching reads the original video's
-SQLite record. Itinerary-assisted CLI captioning requires existing indexed media,
+including all activity descriptions as background. Matching reads the original video's
+SQLite record. CLI/MCP loads the complete versioned itinerary payload from
+unedited Thea-generated HTML once per operation, without text-model extraction
+or changing the selected caption model. Non-HTML itinerary inputs are rejected;
+there is no document-extraction fallback.
+Itinerary-assisted CLI captioning requires existing indexed media,
 selects directory members through the catalogue, and reuses stored identity and
 locale without rebuilding metadata. Missing records fail before sampling/model
 calls. The returned `itinerary_match`

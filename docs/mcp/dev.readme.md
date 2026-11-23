@@ -9,7 +9,11 @@ logging. `tools.walkdir.index_videos` provides the quiet indexing API used by bo
 interfaces; `thea-index` retains its existing console summary.
 
 `src\itinerary\operations.py` owns the four itinerary adapters; their arguments
-are still parsed/dispatched by `main` and mirrored in the MCP tool signatures.
+are parsed/dispatched by `main`. MCP enrichment is a separate thin adapter:
+it loads generated HTML and optionally supplements it through
+`prepare_directory_enrichment` (shared with `enrichFromDirectory`). It returns
+the plan, recording-only `confirmed_visits` and assistant research instructions
+without using the CLI's text-model backend.
 See [itinerary internals](../itinerary/dev.readme.md).
 
 `src\cli\mcp.py` lazily imports the optional MCP v2 SDK, registers typed tools,

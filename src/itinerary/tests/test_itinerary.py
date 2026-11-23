@@ -1,101 +1,150 @@
-"""Exercise document extraction, typed serialization and itinerary presentation.
+"""Exercise generated-HTML loading, typed serialization and itinerary presentation.
 
 Four Ladakh source records anchor the reading and rendering cases. Controlled
-model responses, synthetic edge cases and fake conversion requests exercise
+payloads, synthetic edge cases and fake network requests exercise
 validation and format handling reproducibly.
 """
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from itinerary.documents import ItineraryDocumentReader
-from itinerary.extraction import ItineraryExtractor, OpenAICompatibleTextBackend
+from itinerary.extraction import extractItinerary
 from itinerary.models import (
     Itinerary,
     ItineraryActivity,
     ItineraryDay,
-    ItineraryEnrichment,
 )
-from itinerary.rendering import ItineraryColumn, ItineraryHtmlRenderer
+from itinerary.operations import load_itinerary
+from itinerary.places import (
+    adjacent_coordinates,
+    description_coordinates,
+    google_maps_coordinates,
+    resolve_itinerary_places,
+)
+from itinerary.rendering import (
+    ItineraryColumn,
+    ItineraryHtmlReader,
+    ItineraryHtmlRenderer,
+)
+from itinerary.text_backend import OpenAICompatibleTextBackend
 
 
 @pytest.fixture
-def ladakh_records():
+def ladakh_records(monkeypatch):
     """Load the four-day Ladakh document and expected typed records from packaged fixtures."""
     folder = Path(__file__).parent / "fixtures"
     expected = json.loads((folder / "ladakh_four_days.json").read_text(encoding="utf-8"))
+    response = Mock()
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=False)
+    response.geturl.return_value = (
+        "https://www.google.com/maps/place/Kargil/data=!3d34.5538522!4d76.1348944"
+    )
+    opener = Mock()
+
+    def open_maps(request, **kwargs):
+        assert request.full_url == "https://maps.app.goo.gl/2gYaibUHSjQ9W5889"
+        return response
+
+    opener.open.side_effect = open_maps
+    monkeypatch.setattr("itinerary.places.build_opener", Mock(return_value=opener))
     return folder / "ladakh_four_days.html", Itinerary.from_dict(expected)
 
 
-def test_itinerary_round_trip_supports_native_dict_and_recursive_json(ladakh_records):
-    """Assert date and day-field preservation through the JSON serialization round trip."""
-    _, itinerary = ladakh_records
-    itinerary.days[0].summary = "Arrive and explore Srinagar"
-    restored = Itinerary.from_dict(json.loads(str(itinerary)))
-    assert restored == itinerary
-    assert restored.__dict__["start_date"] == date(2026, 9, 3)
-    assert restored.to_dict()["days"][3]["accommodation_name"] == "Hotel Zanang"
-    assert all(day.night == "" and day.location_base_coordinates is None for day in restored.days)
+@pytest.mark.parametrize("suffix", [".html", ".HTM"])
+def test_extract_loads_embedded_class_data_without_inference(
+    ladakh_records, tmp_path, monkeypatch, suffix
+):
+    """Reconstruct the complete class from generated HTML without network requests."""
+    _, expected = ladakh_records
+    network = Mock(side_effect=AssertionError("HTML loading must stay offline."))
+    monkeypatch.setattr("itinerary.text_backend.urlopen", network)
+    monkeypatch.setattr("itinerary.places.build_opener", network)
+    source = tmp_path / f"trip{suffix}"
+    source.write_text(ItineraryHtmlRenderer().render(expected), encoding="utf-8-sig")
+    assert extractItinerary(str(source)) == expected
+    network.assert_not_called()
 
 
-def test_ladakh_document_extraction_and_html_export(ladakh_records, tmp_path):
-    """Compare source text and rendered HTML with four expected Ladakh itinerary records."""
-    source, expected = ladakh_records
-    backend = Mock()
-    backend.generate_object.return_value = expected.to_dict()
-    extracted = ItineraryExtractor(backend).extractItinerary(str(source))
-    backend.generate_object.assert_called_once()
-    document_text = backend.generate_object.call_args.args[1]
-    schema = Itinerary.json_schema()
-    schema["properties"]["enrichment"]["maxItems"] = 0
-    schema["properties"]["days"]["minItems"] = 1
-    assert backend.generate_object.call_args.kwargs["schema"] == schema
-    assert extracted == expected
-    assert len(extracted.days) == 4
-    for day in expected.days:
-        assert day.accommodation_name in document_text
-        assert day.location_base_name in document_text
-        assert f"Day {day.day_number}" in document_text
-        for period in ("morning", "afternoon", "evening"):
-            for line in getattr(day, period).splitlines():
-                assert line in document_text
-    output = tmp_path / "ladakh.html"
-    output.write_text(ItineraryHtmlRenderer().render(extracted), encoding="utf-8")
-    rendered_text = ItineraryDocumentReader().read(str(output))
-    for day in expected.days:
-        assert f"Day {day.day_number} - {day.date.isoformat()}" in rendered_text
-        for period in ("morning", "afternoon", "evening"):
-            assert getattr(day, period) in rendered_text
-        assert day.accommodation_name in rendered_text
-    assert "maps.app.goo.gl" not in rendered_text
-    assert '<th scope="col">Night</th>' not in output.read_text(encoding="utf-8")
-    assert extracted.timezone is None
-    assert extracted.enrichment == []
+@pytest.mark.parametrize("suffix", [".pdf", ".doc", ".docx", ".txt", ".md", ".json"])
+def test_extract_rejects_non_html_inputs(tmp_path, suffix):
+    """Reject document formats and raw JSON even if their content resembles generated HTML."""
+    source = tmp_path / f"trip{suffix}"
+    source.write_text(ItineraryHtmlRenderer().render(Itinerary()), encoding="utf-8")
+    with pytest.raises(ValueError, match="Thea-generated itinerary HTML"):
+        extractItinerary(str(source))
+
+
+def test_extract_rejects_plain_html_without_embedded_data(tmp_path):
+    """Require the versioned payload rather than interpreting readable HTML."""
+    source = tmp_path / "trip.html"
+    source.write_text("<p>Day 1: visit Leh.</p>", encoding="utf-8")
+    with pytest.raises(ValueError, match="Thea itinerary payload"):
+        extractItinerary(str(source))
 
 
 @pytest.mark.parametrize("night", ["", "  ", "-", "\u2014", "N/A"])
 def test_html_hides_only_empty_night_column(night):
     """Exercise Night-column visibility across blank placeholders and populated activities."""
     itinerary = Itinerary(
-        days=[ItineraryDay(day_number=1, night=night), ItineraryDay(day_number=2)]
+        days=[
+            ItineraryDay(
+                activities=[ItineraryActivity("morning", "Walk"), ItineraryActivity("night", night)]
+            )
+        ]
     )
     renderer = ItineraryHtmlRenderer()
     html = renderer.render(itinerary)
     assert '<th scope="col">Night</th>' not in html
     for period in ("Morning", "Afternoon", "Evening"):
         assert f'<th scope="col">{period}</th>' in html
-    itinerary.days[1].night = "Stargazing"
+    itinerary.days[0].activities[1].description = "Stargazing"
     assert '<th scope="col">Night</th>' in renderer.render(itinerary)
-    itinerary.days[1].night = ""
+    itinerary.days[0].activities[1].description = ""
     assert '<th scope="col">Night</th>' not in renderer.render(itinerary)
-    itinerary.days[1].activities = [ItineraryActivity("night", "Night photography")]
+    itinerary.days[0].activities[1].description = "Night photography"
     assert '<th scope="col">Night</th>' in renderer.render(itinerary)
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_html_uses_description_for_untimed_days_without_inventing_periods(mixed):
+    """Choose one layout, retaining undisplayed summaries in the class payload."""
+    itinerary = Itinerary(
+        days=[ItineraryDay(activities=[ItineraryActivity(None, "Visit Thiksey Monastery")])]
+    )
+    if mixed:
+        itinerary.days.append(
+            ItineraryDay(
+                day_number=2,
+                activities=[
+                    ItineraryActivity("morning", "Market walk"),
+                    ItineraryActivity("evening", "Dinner"),
+                ],
+            )
+        )
+    html = ItineraryHtmlRenderer().render(itinerary)
+    assert ('<th scope="col">Description</th>' in html) is not mixed
+    assert "Visit Thiksey Monastery" in html
+    assert ('colspan="3"' in html) is mixed
+    assert ('<th scope="col">Morning</th>' in html) is mixed
+    assert ('<th scope="col">Afternoon</th>' in html) is mixed
+    assert ('<th scope="col">Evening</th>' in html) is mixed
+    restored = ItineraryHtmlReader.read(html)
+    assert restored == itinerary
+    assert restored.days[0].activities[0].time_of_day is None
+    details = ItineraryHtmlRenderer([ItineraryColumn("description", "Details")]).render(itinerary)
+    assert '<th scope="col">Details</th>' in details
+    assert ItineraryHtmlReader.read(details) == itinerary
+    with pytest.raises(ValueError, match="not both"):
+        ItineraryHtmlRenderer(
+            [ItineraryColumn("description", "Details"), ItineraryColumn("morning", "Morning")]
+        )
 
 
 def test_html_identity_uses_natural_names_and_explicit_coordinates(ladakh_records):
@@ -104,9 +153,25 @@ def test_html_identity_uses_natural_names_and_explicit_coordinates(ladakh_record
     itinerary.days[0].location_base_coordinates = (34.08565, 74.80555)
     html = ItineraryHtmlRenderer().render(itinerary)
     assert "Sahara Grand Hills" in html and "Srinagar" in html
-    assert "<strong>Location:</strong>" in html
-    assert "34.085650, 74.805550" in html
-    assert html.count("<strong>Location:</strong>") == 1
+    assert "<strong>Location:</strong>" not in html
+    assert "Srinagar [34.085650, 74.805550]" in html
+    assert "Srinagar airport [34.0, 74.8]" in html
+    identity_cells = re.findall(r'<th scope="row">(.*?)</th>', html, flags=re.DOTALL)
+    assert len(identity_cells) == 4
+    assert all(" activity:" not in cell and "location_url" not in cell for cell in identity_cells)
+    assert all("<strong>Summary:</strong>" not in cell for cell in identity_cells)
+    assert '<th scope="col">Description</th>' not in html
+    assert itinerary.days[3].activities[0].description in html
+    custom = ItineraryHtmlRenderer([ItineraryColumn("morning", "Morning")]).render(itinerary)
+    custom_identity = re.findall(r'<th scope="row">(.*?)</th>', custom, flags=re.DOTALL)
+    assert all(
+        not any(
+            f"<strong>{label}:</strong>" in cell
+            for label in ("Summary", "Morning", "Afternoon", "Evening", "Night")
+        )
+        for cell in custom_identity
+    )
+    assert ItineraryHtmlReader.read(html) == itinerary
     assert "Not provided" not in html
     for label in (
         "Location base name",
@@ -116,21 +181,50 @@ def test_html_identity_uses_natural_names_and_explicit_coordinates(ladakh_record
         assert label not in html
 
 
-def test_accommodation_links_are_not_retained_from_extraction(ladakh_records):
-    """Assert accommodation URL filtering during extraction, serialization and HTML rendering."""
-    source, expected = ladakh_records
+@pytest.mark.parametrize("period", [None, "morning", "afternoon", "evening", "night", " MoRnInG "])
+def test_one_section_always_renders_as_description(period):
+    """Choose the description layout from activity count, even for one explicitly timed section."""
+    itinerary = Itinerary(days=[ItineraryDay(activities=[ItineraryActivity(period, "Local walk")])])
+    html = ItineraryHtmlRenderer().render(itinerary)
+    assert re.findall(r'<th scope="col">(.*?)</th>', html) == ["Day / Hotel / City", "Description"]
+    assert ItineraryHtmlReader.read(html) == itinerary
+
+
+def test_accommodation_links_are_not_retained_in_model_or_html(ladakh_records):
+    """Assert accommodation URL filtering during construction, serialization and rendering."""
+    _, expected = ladakh_records
     values = expected.to_dict()
-    values["days"][0]["extra_details"] = {
+    values["extra_details"] = {
         "Accommodation link": "https://example.test/hotel",
         "hotel_url": "https://example.test/map",
         "Transfer": "Private car",
     }
-    backend = Mock()
-    backend.generate_object.return_value = values
-    itinerary = ItineraryExtractor(backend).extractItinerary(str(source))
-    assert itinerary.days[0].extra_details == {"Transfer": "Private car"}
-    assert "https://example.test" not in str(itinerary)
-    assert "https://example.test" not in ItineraryHtmlRenderer().render(itinerary)
+    itinerary = Itinerary.from_dict(values)
+    assert itinerary.extra_details == {"Transfer": "Private car"}
+    for url in ("https://example.test/hotel", "https://example.test/map"):
+        assert url not in str(itinerary)
+        assert url not in ItineraryHtmlRenderer().render(itinerary)
+    assert "http" not in str(itinerary)
+
+
+def test_legacy_day_extra_details_are_discarded_from_the_public_model():
+    """Load older artifacts without retaining the retired field in days, JSON or schema."""
+    itinerary = Itinerary.from_dict(
+        {
+            "days": [
+                {
+                    "activities": [{"time_of_day": None, "description": "Market walk"}],
+                    "extra_details": {"Unrequested": "Legacy day metadata"},
+                }
+            ]
+        }
+    )
+    day = itinerary.days[0]
+    assert day.activities == [ItineraryActivity(None, "Market walk")]
+    assert "extra_details" not in day.__dict__
+    assert "extra_details" not in day.to_dict()
+    assert "extra_details" not in ItineraryDay.json_schema()["properties"]
+    assert "Legacy day metadata" not in ItineraryHtmlRenderer().render(itinerary)
 
 
 @pytest.mark.parametrize(
@@ -141,7 +235,27 @@ def test_accommodation_links_are_not_retained_from_extraction(ladakh_records):
         {"days": [{"location_base_coordinates": [91, 77]}]},
         {"days": [{"location_base_coordinates": [float("nan"), 77]}]},
         {"days": [{"morning": ["unexpected array"]}]},
-        {"days": [{"extra_details": {"price": 23}}]},
+        {"extra_details": {"price": 23}},
+        {
+            "days": [
+                {
+                    "activities": [
+                        {"time_of_day": None, "description": "Walk"},
+                        {"time_of_day": "evening", "description": "Dinner"},
+                    ]
+                }
+            ]
+        },
+        {
+            "days": [
+                {
+                    "activities": [
+                        {"time_of_day": "morning", "description": "Walk"},
+                        {"time_of_day": "morning", "description": "Transfer"},
+                    ]
+                }
+            ]
+        },
         {"unrecognized": "must not silently disappear"},
     ],
 )
@@ -151,28 +265,7 @@ def test_invalid_model_output_is_rejected(values):
         Itinerary.from_dict(values)
 
 
-def test_extraction_preserves_missing_information_and_explicit_start_date():
-    """Exercise absent-date preservation and calendar offsets from a supplied trip start."""
-    backend = Mock()
-    backend.generate_object.return_value = {
-        "days": [{"day_number": 2, "morning": "Transfer", "summary": "Dinner time unknown"}]
-    }
-    reader = Mock()
-    reader.read.return_value = "Day 2: transfer; dinner, time unknown."
-    extractor = ItineraryExtractor(backend, reader)
-    incomplete = extractor.extractItinerary("source.txt")
-    assert incomplete.days[0].date is None
-    assert incomplete.days[0].evening == ""
-    assert incomplete.days[0].summary == "Dinner time unknown"
-    dated = extractor.extractItinerary(
-        "source.txt", start_date="2026-09-03", timezone="Asia/Kolkata"
-    )
-    assert dated.days[0].date == date(2026, 9, 4)
-    assert dated.timezone == "Asia/Kolkata"
-    assert incomplete.days[0].date is None
-
-
-def test_legacy_notes_load_into_summary_without_being_retained():
+def test_legacy_notes_load_into_description_without_being_retained():
     """Keep older JSON readable while exporting only the current itinerary schema."""
     itinerary = Itinerary.from_dict(
         {
@@ -184,208 +277,45 @@ def test_legacy_notes_load_into_summary_without_being_retained():
         }
     )
     result = itinerary.to_dict()
-    assert [day["summary"] for day in result["days"]] == ["Explore Leh", "Current plan"]
+    assert [day["activities"][0]["description"] for day in result["days"]] == [
+        "Explore Leh",
+        "Current plan",
+    ]
     assert "notes" not in result
     assert all("notes" not in day for day in result["days"])
 
 
-def test_extraction_rejects_conflicting_dates_and_unsourced_enrichment():
-    """Assert extraction errors for conflicting supplied dates and enrichment-bearing responses."""
-    backend = Mock()
-    backend.generate_object.return_value = {"days": [{"date": "2026-09-05", "day_number": 1}]}
-    reader = Mock()
-    reader.read.return_value = "Day 1"
-    extractor = ItineraryExtractor(backend, reader)
-    with pytest.raises(ValueError, match="conflicts"):
-        extractor.extractItinerary("source.txt", start_date="2026-09-03")
-    backend.generate_object.return_value = {
-        "days": [{"day_number": 1}],
-        "enrichment": [
+@pytest.mark.parametrize("html_input", [False, True])
+def test_legacy_room_details_are_discarded_without_losing_activities(html_input):
+    """Load existing artifacts without retaining the removed field or changing activity timing."""
+    data = {
+        "days": [
             {
-                "day_number": 1,
-                "description": "Visit a lake",
-                "source_urls": ["https://example.test/lake"],
+                "room_details": "Twin",
+                "accommodation_name": "Hotel",
+                "activities": [
+                    {"time_of_day": "night", "description": "Stargazing"},
+                    {"time_of_day": "morning", "description": "Local walk"},
+                ],
             }
-        ],
-    }
-    with pytest.raises(ValueError, match="must not produce enrichment"):
-        extractor.extractItinerary("source.txt")
-
-
-def test_html_reader_preserves_table_text_and_links_without_script_content(tmp_path):
-    """Assert visible table text, decoded entities and link targets from controlled HTML."""
-    source = tmp_path / "source.html"
-    source.write_text(
-        "<style>hidden styles</style><table><tr><th>Morning</th></tr>"
-        '<tr><td>Day 1<br>Arrive &amp; rest <a href="https://example.test/hotel">'
-        "Hotel</a></td></tr></table><script>hidden script</script>",
-        encoding="utf-8",
-    )
-    text = ItineraryDocumentReader().read(str(source))
-    assert "Morning:\nDay 1\nArrive & rest" in text
-    assert "https://example.test/hotel" in text
-    assert "hidden" not in text
-
-
-def test_html_reader_keeps_schedule_column_labels_with_each_day(tmp_path):
-    source = tmp_path / "trip.html"
-    source.write_text(
-        "<table><tr><th>Day</th><th>Morning</th><th>Afternoon</th><th>Evening</th></tr>"
-        "<tr><td>Day 1</td><td>Airport arrival</td><td>Hotel check-in</td>"
-        "<td>Market walk</td></tr>"
-        "<tr><td>Day 2</td><td>Drive to Kargil</td><td>War memorial</td>"
-        "<td>Hotel dinner</td></tr></table>",
-        encoding="utf-8",
-    )
-    text = ItineraryDocumentReader().read(str(source))
-    assert "Morning:\nAirport arrival\nAfternoon:\nHotel check-in\nEvening:\nMarket walk" in text
-    assert "Morning:\nDrive to Kargil\nAfternoon:\nWar memorial\nEvening:\nHotel dinner" in text
-
-
-def test_html_reader_does_not_assign_a_merged_plan_to_one_column(tmp_path):
-    """Keep merged-cell content without mislabelling it as the first covered period."""
-    source = tmp_path / "merged.html"
-    source.write_text(
-        "<table><tr><th>Morning</th><th>Evening</th></tr>"
-        '<tr><td colspan="2">Full-day excursion to Leh</td></tr></table>',
-        encoding="utf-8",
-    )
-    text = ItineraryDocumentReader().read(str(source))
-    assert "Morning\nEvening" in text
-    assert "Full-day excursion to Leh" in text
-    assert "Morning:\nFull-day" not in text
-
-
-def test_extraction_rejects_empty_model_output():
-    """Reject an empty itinerary even when a backend does not enforce the schema."""
-    reader = Mock()
-    reader.read.return_value = "Arrive in Leh and visit Thiksey Monastery."
-    backend = Mock()
-    backend.generate_object.return_value = Itinerary().to_dict()
-    with pytest.raises(ValueError, match="No itinerary days"):
-        ItineraryExtractor(backend, reader).extractItinerary("source.html")
-
-
-@pytest.mark.parametrize("suffix", [".html", ".pdf", ".docx"])
-def test_extraction_accepts_documents_without_numbered_days_or_schedule_columns(
-    tmp_path, monkeypatch, suffix
-):
-    """Pass varied document layouts to the LLM and retain its typed day/field mapping."""
-    title = "Ladakh break"
-    first = "2026-09-07: Leh; Hotel Zanang, twin room; visit Thiksey Monastery, time unspecified."
-    second = "2026-09-08: Kargil; evening market walk; stay at Summit Hotel."
-    source = tmp_path / f"source{suffix}"
-    if suffix == ".html":
-        source.write_text(
-            f"<article><h3>{title}</h3><section>{first}</section>"
-            "<table><tr><th>Stay</th><th>Visit</th><th>When</th><th>Base</th></tr>"
-            "<tr><td>Summit Hotel</td><td>Evening market walk</td>"
-            "<td>2026-09-08</td><td>Kargil</td></tr></table></article>",
-            encoding="utf-8",
-        )
-    elif suffix == ".pdf":
-        pypdf = pytest.importorskip("pypdf")
-        source.write_bytes(b"synthetic pdf")
-        pages = [
-            SimpleNamespace(extract_text=Mock(return_value=paragraph))
-            for paragraph in (title, first, second)
         ]
-        monkeypatch.setattr(pypdf, "PdfReader", Mock(return_value=SimpleNamespace(pages=pages)))
+    }
+    if html_input:
+        itinerary = ItineraryHtmlReader.read(
+            '<script id="thea-itinerary" type="application/json">'
+            + json.dumps({"version": 1, "itinerary": data})
+            + "</script>"
+        )
     else:
-        Document = pytest.importorskip("docx").Document
-        document = Document()
-        document.add_heading(title, level=3)
-        document.add_paragraph(first)
-        document.add_paragraph(second)
-        document.save(source)
-    expected = Itinerary(
-        start_date=date(2026, 9, 7),
-        end_date=date(2026, 9, 8),
-        trip_name=title,
-        days=[
-            ItineraryDay(
-                date=date(2026, 9, 7),
-                location_base_name="Leh",
-                accommodation_name="Hotel Zanang",
-                room_details="twin room",
-                summary="Visit Thiksey Monastery, time unspecified.",
-            ),
-            ItineraryDay(
-                day_number=2,
-                date=date(2026, 9, 8),
-                location_base_name="Kargil",
-                accommodation_name="Summit Hotel",
-                evening="Market walk",
-            ),
-        ],
-    )
-    backend = Mock()
-    backend.generate_object.return_value = expected.to_dict()
-    result = ItineraryExtractor(backend).extractItinerary(str(source))
-    assert result == expected
-    assert result.days[0].morning == ""
-    backend.generate_object.assert_called_once()
-    document_text = backend.generate_object.call_args.args[1]
-    assert f"{title}\n2026-09-07" in document_text
-    for value in ("Thiksey Monastery", "Summit Hotel", "2026-09-08", "Kargil"):
-        assert value in document_text
+        itinerary = Itinerary.from_dict(data)
+    assert itinerary.days[0].accommodation_name == "Hotel"
+    assert [item.time_of_day for item in itinerary.days[0].activities] == ["night", "morning"]
+    assert "room_details" not in itinerary.days[0].__dict__
+    assert "Twin" not in str(itinerary)
+    assert "Twin" not in ItineraryHtmlRenderer().render(itinerary)
 
 
-def test_docx_reader_preserves_paragraph_table_and_nested_table_order(tmp_path):
-    """Assert reading order across Word paragraphs, table rows and nested cells."""
-    Document = pytest.importorskip("docx").Document
-
-    source = tmp_path / "source.docx"
-    document = Document()
-    document.add_paragraph("Trip begins")
-    table = document.add_table(rows=1, cols=2)
-    table.cell(0, 0).text = "Day 1"
-    table.cell(0, 1).text = "Morning walk"
-    table.cell(0, 1).add_table(rows=1, cols=1).cell(0, 0).text = "Room: twin"
-    document.add_paragraph("Trip ends")
-    document.save(source)
-    text = ItineraryDocumentReader().read(str(source))
-    assert text.index("Trip begins") < text.index("Day 1") < text.index("Trip ends")
-    assert "Morning walk" in text and "Room: twin" in text
-
-
-def test_pdf_reader_joins_text_pages_and_rejects_image_only_documents(tmp_path, monkeypatch):
-    """Exercise ordered page-text assembly and empty-document validation with fake PDF pages."""
-    pypdf = pytest.importorskip("pypdf")
-
-    source = tmp_path / "source.pdf"
-    source.write_bytes(b"synthetic pdf")
-    pages = [SimpleNamespace(extract_text=Mock(return_value=value)) for value in ("Day 1", "Day 2")]
-    monkeypatch.setattr(pypdf, "PdfReader", Mock(return_value=SimpleNamespace(pages=pages)))
-    assert ItineraryDocumentReader().read(str(source)) == "Day 1\nDay 2"
-    for page in pages:
-        page.extract_text.return_value = ""
-    with pytest.raises(ValueError, match="no extractable text"):
-        ItineraryDocumentReader().read(str(source))
-
-
-def test_legacy_word_conversion_is_bounded_and_preserves_source(tmp_path, monkeypatch):
-    """Assert temporary conversion, timeout settings and source preservation using a fake converter."""
-    Document = pytest.importorskip("docx").Document
-
-    source = tmp_path / "source.doc"
-    source.write_bytes(b"old document")
-    monkeypatch.setattr("itinerary.documents.shutil.which", lambda name: "soffice.exe")
-
-    def convert(arguments, **kwargs):
-        """Write a DOCX result at the requested destination to simulate successful conversion."""
-        assert kwargs["timeout"] == 60 and kwargs["check"]
-        output = arguments[arguments.index("--outdir") + 1]
-        document = Document()
-        document.add_paragraph("Day 1: arrive")
-        document.save(f"{output}\\source.docx")
-
-    monkeypatch.setattr("itinerary.documents.subprocess.run", convert)
-    assert ItineraryDocumentReader().read(str(source)) == "Day 1: arrive"
-    assert source.read_bytes() == b"old document"
-
-
-def test_html_export_escapes_content_excludes_suggestions_and_renders_new_fields():
+def test_html_export_escapes_content_and_renders_new_fields():
     """Assert text escaping, factual field selection and rendering of an additive model field."""
 
     @dataclass
@@ -395,33 +325,204 @@ def test_html_export_escapes_content_excludes_suggestions_and_renders_new_fields
         transport: str = "Private car"
 
     itinerary = Itinerary(
-        trip_name="<script>Trip</script>",
+        trip_name='Trip </script><script>alert("x")</script> & snow',
         days=[
             ExtendedDay(
-                morning="Walk <lake>\nOptional market",
-                summary="Lake & market exploration",
-                night="Stars",
+                activities=[
+                    ItineraryActivity("morning", "Walk <lake>\nOptional market"),
+                    ItineraryActivity("night", "Stars"),
+                ],
                 accommodation_name="Hotel & Spa",
-                room_details="Twin",
-            )
-        ],
-        enrichment=[
-            ItineraryEnrichment(
-                1, "SUGGESTED_ONLY", ["https://example.test"], time_of_day="evening"
             )
         ],
     )
     html = ItineraryHtmlRenderer().render(itinerary)
     assert "<script>" not in html
-    assert "&lt;script&gt;Trip&lt;/script&gt;" in html
+    assert "&lt;script&gt;alert" in html
+    assert '</script><script>alert("x")' not in html
     assert "Walk &lt;lake&gt;" in html
-    assert "Lake &amp; market exploration" in html
-    assert "Hotel &amp; Spa" in html and "Twin" in html
+    assert "Hotel &amp; Spa" in html
     assert "Night" in html and "Stars" in html and "Private car" in html
-    assert "SUGGESTED_ONLY" not in html
     custom = ItineraryHtmlRenderer([ItineraryColumn("morning", "Start of day")]).render(itinerary)
     assert "Start of day" in custom
-    assert "Stars" in custom  # Non-column facts remain in the details panel.
+    assert "Stars" not in custom.split('<script id="thea-itinerary"')[0]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "",
+        '<script id="thea-itinerary" type="application/json">{bad}</script>',
+        '<script id="thea-itinerary" type="application/json">{"version":2}</script>',
+        '<script id="thea-itinerary" type="text/javascript">{}</script>',
+        '<script id="thea-itinerary" type="application/json">{"version":1}</script>',
+    ],
+)
+def test_generated_html_rejects_missing_invalid_or_unsupported_payloads(block):
+    """Report unsupported documents instead of silently falling back to LLM extraction."""
+    with pytest.raises(ValueError):
+        ItineraryHtmlReader.read(f"<html><body>{block}</body></html>")
+    valid = ItineraryHtmlRenderer().render(Itinerary())
+    with pytest.raises(ValueError, match="one complete"):
+        ItineraryHtmlReader.read(valid + valid)
+
+
+@pytest.mark.parametrize(
+    ("index", "field", "opening", "closing", "gap", "link"),
+    [
+        (0, "morning", "(", ")", " ", "https://maps.google.com/?q=34.0%2C74.8"),
+        (0, "morning", "[", "]", "", "HTTPS://maps.google.com/?q=34.0%2C74.8"),
+        (1, "afternoon", "(", ")", "", None),
+        (2, "evening", "[", "]", " ", "https://example.test/places/kartse-khar"),
+        (3, "description", "[", "]", "", None),
+    ],
+)
+def test_place_reference_normalization_prefers_maps_then_inline_coordinates(
+    ladakh_records, monkeypatch, index, field, opening, closing, gap, link
+):
+    """Prefer Maps pins; otherwise bind adjacent coordinate pairs to the exact named stop."""
+    _, itinerary = ladakh_records
+    itinerary.timezone = "Asia/Kolkata"
+    day = itinerary.days[index]
+    for other in itinerary.days:
+        if other is not day:
+            other.activities = []
+    name = "Reference place"
+    reference = f"[{name}]({link})" if link else name
+    latitude = "91" if link and "maps.google.com" in link else "34.43"
+    text = f"Visit {reference}{gap}{opening}{latitude}, 75.83{closing}."
+    day.activities = [
+        ItineraryActivity(
+            time_of_day=None if field == "description" else field,
+            description=text,
+        )
+    ]
+    network = Mock(side_effect=AssertionError("Explicit references need no network."))
+    monkeypatch.setattr("itinerary.places.build_opener", network)
+    expected = (34.0, 74.8) if link and "maps.google.com" in link else (34.43, 75.83)
+    restored = resolve_itinerary_places(itinerary)
+    assert description_coordinates(restored.days[index].activities[0].description) == [expected]
+    assert "http" not in str(restored)
+    assert name in restored.days[index].activities[0].description
+    network.assert_not_called()
+
+
+@pytest.mark.parametrize("canonical", [False, True])
+def test_google_maps_short_links_resolve_pin_not_viewport(monkeypatch, canonical):
+    """Follow a mocked share link and use selected-place metadata instead of map center."""
+    pin_url = "https://www.google.com/maps/place/Dras/@0,0,12z/data=!3d34.43!4d75.83"
+    response = Mock()
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=False)
+    response.geturl.return_value = (
+        "https://www.google.com/maps/place/Dras/" if canonical else pin_url
+    )
+    response.read.return_value = f'<link rel="canonical" href="{pin_url}">'.encode()
+    opener = Mock()
+    opener.open.return_value = response
+    monkeypatch.setattr("itinerary.places.build_opener", Mock(return_value=opener))
+    assert google_maps_coordinates("https://maps.app.goo.gl/example") == (34.43, 75.83)
+    assert opener.open.call_args.kwargs["timeout"] == 10
+    if canonical:
+        response.read.assert_called_once_with(262_144)
+
+
+@pytest.mark.parametrize(
+    ("name", "pair", "expected"),
+    [
+        ("Lamayuru", "34.28\u00b0 N, 76.77\u00b0 E", (34.28, 76.77)),
+        (
+            "Dras War Memorial",
+            " 34\u00b025\u203249.945\u2033N, 75\u00b045\u20325.126\u2033E",
+            (34.43054027777778, 75.75142388888889),
+        ),
+    ],
+)
+@pytest.mark.parametrize(("opening", "closing", "gap"), [("(", ")", " "), ("[", "]", "")])
+def test_user_place_coordinate_notations(name, pair, expected, opening, closing, gap):
+    """Resolve the supplied hemisphere and DMS examples with either adjacent bracket form."""
+    assert adjacent_coordinates(
+        name, f"{name.swapcase()}{gap}{opening}{pair.swapcase()}{closing}"
+    ) == pytest.approx(expected)
+
+
+def test_coordinate_references_do_not_borrow_nearby_or_invalid_points(monkeypatch):
+    """Reject nonadjacent/ambiguous points and never substitute brackets for failed Maps."""
+    assert adjacent_coordinates("Leh", "Leh Palace (34.1, 77.5)") is None
+    assert adjacent_coordinates("Leh", "Leh, near the river (34.1, 77.5)") is None
+    assert adjacent_coordinates("Leh", "Leh (34.1, 77.5]") is None
+    with pytest.raises(ValueError, match="range"):
+        adjacent_coordinates("Leh", "Leh[91, 77.5]")
+    with pytest.raises(ValueError, match="conflicting"):
+        adjacent_coordinates("Leh", "Leh[34.1,77.5]; Leh(34.2,77.5)")
+    opener = Mock()
+    opener.open.side_effect = TimeoutError()
+    monkeypatch.setattr("itinerary.places.build_opener", Mock(return_value=opener))
+    itinerary = Itinerary(
+        days=[
+            ItineraryDay(
+                activities=[
+                    ItineraryActivity(
+                        time_of_day=None,
+                        description="[Leh](https://maps.app.goo.gl/example)[34.1,77.5]",
+                    )
+                ],
+            )
+        ]
+    )
+    with pytest.raises(TimeoutError):
+        resolve_itinerary_places(itinerary)
+
+
+@pytest.mark.parametrize("layout", ["timed", "description"])
+def test_example_html_json_class_round_trip_reproduces_identical_html(layout, tmp_path):
+    """Round-trip both actual sample documents through JSON and classes with identical output."""
+    folder = Path(__file__).parent / "fixtures"
+    html = (folder / f"ladakh_{layout}_generated.html").read_text(encoding="utf-8")
+    itinerary = ItineraryHtmlReader.read(html)
+    expected = Itinerary.from_dict(
+        json.loads((folder / "ladakh_four_days.json").read_text(encoding="utf-8"))
+    )
+    if layout == "description":
+        for day in expected.days:
+            day.activities = [
+                ItineraryActivity(None, "\n".join(item.description for item in day.activities))
+            ]
+    assert itinerary == expected
+    output = tmp_path / "trip.json"
+    output.write_text(str(itinerary), encoding="utf-8")
+    restored = load_itinerary(str(output))
+    assert restored == expected
+    assert all(isinstance(day, ItineraryDay) for day in restored.days)
+    assert all(
+        isinstance(item, ItineraryActivity) for day in restored.days for item in day.activities
+    )
+    assert restored.__dict__["start_date"] == date(2026, 9, 3)
+    assert set(restored.days[0].activities[0].to_dict()) == {"time_of_day", "description"}
+    kargil = next(
+        item for item in restored.days[1].activities if "Kargil [34.5538522" in item.description
+    )
+    assert kargil.locations["Kargil"] == (34.5538522, 76.1348944)
+    assert re.findall(r'<th scope="col">(.*?)</th>', html) == (
+        ["Day / Hotel / City", "Description"]
+        if layout == "description"
+        else ["Day / Hotel / City", "Morning", "Afternoon", "Evening"]
+    )
+    assert ItineraryHtmlRenderer().render(restored) == html
+    assert "http" not in str(restored)
+
+
+def test_activity_locations_refresh_and_group_reference_names_case_insensitively():
+    """Keep transient locations current without introducing JSON/schema fields or duplicate names."""
+    activity = ItineraryActivity(None, "Visit Leh [34.15, 77.58]; LEH (34.15, 77.58)")
+    assert activity.locations == {"Leh": (34.15, 77.58)}
+    activity.description += "; Kargil [34.55, 76.13]"
+    assert activity.locations["Kargil"] == (34.55, 76.13)
+    assert "locations" not in activity.to_dict()
+    assert "locations" not in ItineraryActivity.json_schema()["properties"]
+    activity.description += "; leh [35, 78]"
+    with pytest.raises(ValueError, match="conflicting"):
+        _ = activity.locations
 
 
 def test_text_endpoint_sends_selected_model_and_rejects_truncation(monkeypatch):
@@ -433,7 +534,7 @@ def test_text_endpoint_sends_selected_model_and_rejects_truncation(monkeypatch):
         {"choices": [{"finish_reason": "stop", "message": {"content": '{"days": []}'}}]}
     )
     request = Mock(return_value=response)
-    monkeypatch.setattr("itinerary.extraction.urlopen", request)
+    monkeypatch.setattr("itinerary.text_backend.urlopen", request)
     backend = OpenAICompatibleTextBackend("text-model", api_key="test-key")
     schema = Itinerary.json_schema()
     assert backend.generate_object("instructions", "document", schema=schema) == {"days": []}

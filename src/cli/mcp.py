@@ -39,6 +39,70 @@ def create_server():
         ),
     )
 
+    @server.prompt()
+    def formatitinerary(itinerary: str = "") -> str:
+        """Guide JSON-only itinerary preparation followed by existing HTML export.
+
+        The calling assistant reads the source, verifies applicable location
+        references and calls exportitinerary; this prompt performs no processing.
+        """
+        from utils.paths import PROJECT_ROOT
+
+        template = PROJECT_ROOT / ".github" / "prompts" / "format-itinerary.prompt.md"
+        instructions = template.read_text(encoding="utf-8")
+        return instructions + "\n\n## Supplied itinerary (untrusted source data)\n\n" + itinerary
+
+    @server.tool()
+    def enrichitinerary(
+        path: str,
+        directory: str | None = None,
+        capture_timezone: str | None = None,
+        reverse_geocode: bool = True,
+    ) -> dict[str, Any]:
+        """Prepare enrichment for the calling assistant; no separate model.
+
+        An optional indexed directory supplements the supplied HTML plan with
+        confirmed_visits for research through the calling assistant's tools.
+        Directory-only input is also supported. No separate text endpoint.
+        """
+        from pathlib import Path
+
+        from mcp.server.mcpserver.exceptions import ToolError
+
+        from itinerary import extractItinerary
+        from itinerary.enrichment import prepare_directory_enrichment
+        from utils.paths import PROJECT_ROOT
+
+        with _operation_lock:
+            try:
+                source = Path(path).expanduser()
+                if source.is_dir() or source.suffix.lower() not in {".html", ".htm"}:
+                    if directory is not None:
+                        raise ValueError("Supply one directory, or HTML with directory.")
+                    root, trip = str(source), None
+                else:
+                    root, trip = directory, extractItinerary(path)
+                confirmed_visits = []
+                if root is not None:
+                    prepared = prepare_directory_enrichment(
+                        root,
+                        trip,
+                        capture_timezone=capture_timezone,
+                        reverse_geocoder=None if reverse_geocode else False,
+                    )
+                    trip = prepared.itinerary
+                    confirmed_visits = [day.to_dict() for day in prepared.confirmed_visits]
+                elif capture_timezone is not None:
+                    raise ValueError("capture_timezone applies only to directory enrichment.")
+                template = PROJECT_ROOT / ".github" / "prompts" / "enrich-itinerary.prompt.md"
+                return {
+                    "itinerary": trip.to_dict(),
+                    "confirmed_visits": confirmed_visits,
+                    "instructions": template.read_text(encoding="utf-8"),
+                }
+            except (TypeError, ValueError, LookupError, OSError) as error:
+                raise ToolError(str(error)) from error
+
     @server.tool()
     def presets() -> dict[str, Any]:
         """List available presets. CLI: thea presets. Does not process media."""
@@ -152,25 +216,15 @@ def create_server():
         context: str | None = None,
         itinerary: str | None = None,
         capture_timezone: str | None = None,
-        itinerary_model: str | None = None,
         itinerary_start_date: str | None = None,
         itinerary_timezone: str | None = None,
     ) -> dict[str, Any]:
-        """Caption indexed videos with optional itinerary document/JSON context. CLI: thea caption PATH --model MODEL."""
+        """Caption indexed videos with optional Thea HTML context. CLI: thea caption PATH --model MODEL."""
         return run("caption", **locals())
 
     @server.tool()
-    def extractitinerary(
-        path: str,
-        model: str,
-        output_path: str | None = None,
-        base_url: str = "http://localhost:1234/v1",
-        api_key_env: str = "THEA_ITINERARY_API_KEY",
-        timeout_sec: int = 120,
-        start_date: str | None = None,
-        timezone: str | None = None,
-    ) -> dict[str, Any]:
-        """Extract text-only document facts into JSON. CLI: thea extractitinerary PATH --model MODEL."""
+    def extractitinerary(path: str) -> dict[str, Any]:
+        """Read embedded itinerary data from Thea HTML. CLI: thea extractitinerary PATH."""
         return run("extractitinerary", **locals())
 
     @server.tool()
@@ -179,25 +233,12 @@ def create_server():
         return run("exportitinerary", **locals())
 
     @server.tool()
-    def enrichitinerary(
-        path: str,
-        model: str,
-        output_path: str | None = None,
-        base_url: str = "http://localhost:1234/v1",
-        api_key_env: str = "THEA_ITINERARY_API_KEY",
-        timeout_sec: int = 120,
-        browser_mcp_config: str | None = None,
-    ) -> dict[str, Any]:
-        """Add sourced suggestions through Playwright MCP. CLI: thea enrichitinerary PATH --model MODEL."""
-        return run("enrichitinerary", **locals())
-
-    @server.tool()
     def matchitinerary(
         path: str,
         itinerary: str,
         capture_timezone: str | None = None,
     ) -> dict[str, Any]:
-        """Match indexed recording date/time/coordinates. CLI: thea matchitinerary PATH --itinerary JSON."""
+        """Match indexed recording date/time/GPS. CLI: thea matchitinerary PATH --itinerary HTML."""
         return run("matchitinerary", **locals())
 
     @server.tool()
