@@ -10,8 +10,8 @@ from cli import commands
 from itinerary import Itinerary, ItineraryActivity, ItineraryDay, operations
 from itinerary.rendering import ItineraryHtmlRenderer
 from sampled_captioner import CaptionResult, SampledContactSheet
-from tools.models.video import Video
-from tools.storage.sqlite_store import SQLiteStore
+from video_metadata.models.video import Video
+from video_metadata.storage.sqlite_store import SQLiteStore
 
 
 def test_export_then_extract_returns_embedded_data_without_inference(tmp_path, monkeypatch):
@@ -110,8 +110,8 @@ def test_caption_forwards_typed_itinerary_and_configured_radius(
     )
     monkeypatch.setattr(commands, "SampledCaptioner", captioner)
     build = Mock(side_effect=AssertionError("Indexed itinerary media must be reused."))
-    monkeypatch.setattr("tools.walkdir.build_video", build)
-    monkeypatch.setattr("tools.catalogue.enrich_locale", build)
+    monkeypatch.setattr("video_metadata.walkdir.build_video", build)
+    monkeypatch.setattr("video_metadata.catalogue.enrich_locale", build)
     monkeypatch.setattr(operations, "OpenAICompatibleTextBackend", build)
     monkeypatch.setattr(commands, "get_location_accuracy_offset", lambda: 3.0)
     main.run_command("caption", path=str(source), model="vision", itinerary=str(path))
@@ -154,7 +154,7 @@ def test_caption_requires_index_before_processing(
         source.write_bytes(b"unindexed footage")
     processing = Mock(side_effect=AssertionError("Indexing must be explicit."))
     monkeypatch.setattr(commands, "SampledCaptioner", processing)
-    monkeypatch.setattr("tools.walkdir.build_video", processing)
+    monkeypatch.setattr("video_metadata.walkdir.build_video", processing)
     monkeypatch.setattr(operations, "load_caption_itinerary", processing)
     with pytest.raises(LookupError, match="not indexed.*Run thea index"):
         main.run_command(
@@ -182,7 +182,7 @@ def test_caption_directory_selects_only_indexed_videos(
     itinerary = tmp_path / "trip.html"
     itinerary.write_text(ItineraryHtmlRenderer().render(Itinerary()), encoding="utf-8")
     scanner = Mock(side_effect=AssertionError("Directory selection must use SQLite."))
-    monkeypatch.setattr("tools.walkdir.find_video_paths", scanner)
+    monkeypatch.setattr("video_metadata.walkdir.find_video_paths", scanner)
     caption = Mock(return_value={"caption": "An indexed scene."})
     monkeypatch.setattr(commands, "_caption_file", caption)
     response = main.run_command(

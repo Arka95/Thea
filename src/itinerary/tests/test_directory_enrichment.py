@@ -14,8 +14,8 @@ from itinerary.rendering import ItineraryHtmlRenderer
 @pytest.fixture
 def catalogue(tmp_path, monkeypatch):
     """Provide a minimal read-only-compatible catalogue without opening real media."""
-    from tools.models.video import Video
-    from tools.storage.sqlite_store import SQLiteStore
+    from video_metadata.models.video import Video
+    from video_metadata.storage.sqlite_store import SQLiteStore
 
     monkeypatch.setattr("itinerary.enrichment.default_reverse_geocoder", lambda: None)
     root = tmp_path / "Trip_%"
@@ -39,7 +39,7 @@ def catalogue(tmp_path, monkeypatch):
                     creation_time="2000-01-01T10:00:00Z",
                 )
             )
-        monkeypatch.setattr("tools.catalogue.get_catalogue_path", lambda: str(database))
+        monkeypatch.setattr("video_metadata.catalogue.get_catalogue_path", lambda: str(database))
         return str(root), database
 
     return populate

@@ -67,8 +67,8 @@ async def test_mcp_enrichment_accepts_indexed_directory_without_media_or_model(
     """Compose or supplement from read-only catalogue data without touching media."""
     from itinerary import Itinerary, ItineraryActivity, ItineraryDay
     from itinerary.rendering import ItineraryHtmlRenderer
-    from tools.models.video import Video
-    from tools.storage.sqlite_store import SQLiteStore
+    from video_metadata.models.video import Video
+    from video_metadata.storage.sqlite_store import SQLiteStore
 
     root = tmp_path / "footage"
     with SQLiteStore(str(catalogue_path)) as store:
@@ -219,8 +219,8 @@ async def test_mcp_caption_loads_generated_html_without_text_inference(
     from itinerary import Itinerary, ItineraryActivity, ItineraryDay, operations
     from itinerary.rendering import ItineraryHtmlRenderer
     from sampled_captioner import CaptionResult, SampledContactSheet
-    from tools.models.video import Video
-    from tools.storage.sqlite_store import SQLiteStore
+    from video_metadata.models.video import Video
+    from video_metadata.storage.sqlite_store import SQLiteStore
 
     source, document = tmp_path / "clip.mp4", tmp_path / "trip.html"
     source.write_bytes(b"indexed")
@@ -313,10 +313,10 @@ async def test_mcp_index_exports_scan_audit(tmp_path, monkeypatch, probe, geocod
             }
         }
     )
-    monkeypatch.setattr("tools.walkdir.run_ffprobe", reader)
+    monkeypatch.setattr("video_metadata.walkdir.run_ffprobe", reader)
     resolver = Mock()
     resolver.country.return_value = "India"
-    monkeypatch.setattr("tools.walkdir.default_geocoder", Mock(return_value=resolver))
+    monkeypatch.setattr("video_metadata.walkdir.default_geocoder", Mock(return_value=resolver))
     arguments = {"root": str(tmp_path), "report_path": str(report)}
     if probe is not None:
         arguments["probe"] = probe
@@ -344,8 +344,8 @@ async def test_mcp_index_exports_scan_audit(tmp_path, monkeypatch, probe, geocod
 
 @pytest.mark.anyio
 async def test_mcp_import_and_search_use_same_configured_catalogue(tmp_path, catalogue_path):
-    from tools.models.video import Video
-    from tools.storage.sqlite_store import SQLiteStore
+    from video_metadata.models.video import Video
+    from video_metadata.storage.sqlite_store import SQLiteStore
 
     legacy = tmp_path / "legacy.sqlite3"
     with SQLiteStore(str(legacy)) as store:
@@ -373,7 +373,7 @@ async def test_mcp_import_and_search_use_same_configured_catalogue(tmp_path, cat
 async def test_mcp_index_migrates_legacy_schema_and_preserves_captions_tags_and_time(
     tmp_path, catalogue_path
 ):
-    from tools.walkdir import build_video
+    from video_metadata.walkdir import build_video
 
     source = tmp_path / "clip.mp4"
     source.write_bytes(b"synthetic footage")
@@ -412,4 +412,4 @@ async def test_mcp_index_migrates_legacy_schema_and_preserves_captions_tags_and_
     assert record["creation_time"] == "2025-03-01T10:20:30+05:30"
     with closing(sqlite3.connect(catalogue_path)) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(videos)")}
-    assert columns == set(schema["columns"]) == record.keys() - {"score", "exists"}
+    assert columns == set(schema["columns"]) == record.keys() - {"score", "exists", "matches"}

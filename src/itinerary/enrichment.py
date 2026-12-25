@@ -82,7 +82,7 @@ def prepare_directory_enrichment(
     Read the catalogue once and keep observed dates/GPS separate from planned
     locations, including visits already mentioned in the supplied itinerary.
     """
-    from tools.catalogue import indexed_videos
+    from video_metadata.catalogue import indexed_videos
     from utils.settings import get_itinerary_location_group_radius_km
 
     result = Itinerary.from_dict(itinerary.to_dict()) if itinerary is not None else Itinerary()

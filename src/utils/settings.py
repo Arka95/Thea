@@ -45,6 +45,8 @@ VIDEO_META_CSV = "video_meta.csv"
 PIPELINE_STATS_CSV = "pipeline_stats.csv"
 DATA_ROOT_NAME = "Thea"
 VIDEO_INDEX_DB = "video-index.sqlite3"
+VECTOR_INDEX_DB = "video-vectors.sqlite3"
+MODELS_DIR = "models"
 
 # ---------------------------------------------------------------------------
 # Settings file location
@@ -167,6 +169,28 @@ def get_itinerary_location_group_radius_km() -> float:
     if type(value) not in (int, float) or not (math.isfinite(value) and value > 0):
         raise ValueError("itinerary_location_group_radius_km must be positive finite kilometres.")
     return float(value)
+
+
+def get_vector_index_path() -> str:
+    """Resolve the derived, rebuildable search-vector database beside the catalogue."""
+    return os.path.join(resolve_data_dir(str(PROJECT_ROOT)), VECTOR_INDEX_DB)
+
+
+def get_models_dir() -> str:
+    """Return the data-directory folder that holds downloaded models."""
+    return os.path.join(resolve_data_dir(str(PROJECT_ROOT)), MODELS_DIR)
+
+
+def get_search_settings() -> dict:
+    """Return the validated semantic-search model name and minimum similarity."""
+    settings = _load_raw_settings()
+    model = settings.get("search_model", "all-MiniLM-L6-v2")
+    min_similarity = settings.get("search_min_similarity", 0.3)
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("search_model must be a model name.")
+    if type(min_similarity) not in (int, float) or not -1 <= min_similarity <= 1:
+        raise ValueError("search_min_similarity must be between -1 and 1.")
+    return {"model": model.strip(), "min_similarity": float(min_similarity)}
 
 
 def get_sliced_dir(data_dir: str) -> str:

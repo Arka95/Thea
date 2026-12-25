@@ -18,8 +18,8 @@ from itinerary.models import (
     ItineraryDay,
 )
 from itinerary.rendering import ItineraryHtmlReader, ItineraryHtmlRenderer
-from tools.models.video import Video
-from tools.storage.sqlite_store import SQLiteStore
+from video_metadata.models.video import Video
+from video_metadata.storage.sqlite_store import SQLiteStore
 
 
 def trip():
@@ -169,7 +169,7 @@ def test_gps_selects_closest_place_across_periods_and_descriptions():
 def capture_record(tmp_path, monkeypatch):
     """Provide an isolated catalogue location and a video identity for capture tests."""
     db = tmp_path / "index.sqlite3"
-    monkeypatch.setattr("tools.catalogue.get_catalogue_path", lambda: str(db))
+    monkeypatch.setattr("video_metadata.catalogue.get_catalogue_path", lambda: str(db))
     video = Video(path=str(tmp_path / "source.mp4"), name="source.mp4", content_hash="indexed")
     return video, db
 
@@ -178,7 +178,7 @@ def test_capture_adapter_uses_only_indexed_fields(capture_record, monkeypatch):
     """Resolve indexed local time and coordinates without reading the media file."""
     video, db = capture_record
     probe = Mock(side_effect=AssertionError("Itinerary matching must not probe media."))
-    monkeypatch.setattr("tools.video_meta_strategy.run_ffprobe", probe)
+    monkeypatch.setattr("video_metadata.video_meta_strategy.run_ffprobe", probe)
     with SQLiteStore(str(db)) as store:
         store.save(video)
     capture = MediaCapture.from_video(video.path)
@@ -214,7 +214,7 @@ def test_capture_adapter_requires_indexed_record(capture_record, monkeypatch, ex
         with SQLiteStore(str(db)) as store:
             store.save(other)
     probe = Mock()
-    monkeypatch.setattr("tools.video_meta_strategy.run_ffprobe", probe)
+    monkeypatch.setattr("video_metadata.video_meta_strategy.run_ffprobe", probe)
     with pytest.raises(LookupError, match="not indexed.*Run thea index"):
         MediaCapture.from_video(video.path)
     probe.assert_not_called()

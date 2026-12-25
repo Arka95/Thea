@@ -19,6 +19,11 @@ Shared pipeline settings live in `config\settings\settings.json`; an optional ig
 | `reencode` | bool | `false` | When `false`, slicing uses FFmpeg stream copy (lossless, fast). When `true`, re-encodes with OpenCV using `output.codec` from the active preset. |
 | `location_accuracy_offset` | number | `10.0` | Positive finite maximum itinerary/media matching distance in kilometres. Used only by explicit itinerary matching/caption context; [requirements](itinerary/README.md#matching-requirements). |
 | `itinerary_location_group_radius_km` | number | `10.0` | Positive finite neighbourhood radius for selecting the observed point with the most daily GPS neighbours in directory enrichment. Independent of caption matching. |
+| `search_model` | string | `"all-MiniLM-L6-v2"` | Text-embedding model for [video search](video_search/README.md); downloaded once into `data_dir\models`. |
+| `search_min_similarity` | number | `0.3` | Lowest cosine similarity (-1 to 1) kept as a meaning match in search. |
+
+Search place aliases live in `config\search\place_aliases.json`: each key is an
+extra spelling and each value the name indexing stores ("Saigon" → "Ho Chi Minh").
 
 ### Data Directory Resolution
 

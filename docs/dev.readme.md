@@ -71,10 +71,10 @@ erDiagram
     }
 ```
 
-Backed by: [Video entity](../src/tools/models/video.py),
-[SQLite schema/index creation](../src/tools/storage/sqlite_store.py),
+Backed by: [Video entity](../src/video_metadata/models/video.py),
+[SQLite schema/index creation](../src/video_metadata/storage/sqlite_store.py),
 [canonical path](../src/utils/settings.py), and
-[catalogue updates/search/import](../src/tools/catalogue.py).
+[catalogue updates/search/import](../src/video_metadata/catalogue.py).
 
 `content_hash` is a fast partial signature, not proof of full byte equality.
 `path` is unique; duplicate content retains one representative path.
@@ -87,7 +87,7 @@ Country/state and fallback coordinates can be approximate folder inferences;
 there are no persisted provenance columns. `location` retains the raw ISO-6709
 string when embedded GPS exists. Tags are user-managed, not imported file tags.
 Descriptions are generated text, not a visual-validation guarantee.
-See [catalogue behavior](tools/README.md).
+See [catalogue behavior](video_metadata/README.md).
 
 ## Ownership and layout
 
@@ -98,20 +98,21 @@ See [catalogue behavior](tools/README.md).
 | `src\motion_assessment` | Optical flow, scores, windows and categories | [Motion](motion_assessment/dev.readme.md) |
 | `src\downscaler`, `src\slicer` | Analysis copies and original-source clip extraction | [Downscaler](downscaler/dev.readme.md), [slicer](slicer/dev.readme.md) |
 | `src\merger`, `src\cropandpan` | Independent FFmpeg transformations | [Merger](merger/dev.readme.md), [crop/pan](cropandpan/dev.readme.md) |
-| `src\tools` | Catalogue model, storage, metadata, geocoding and search | [Catalogue](tools/dev.readme.md) |
+| `src\video_metadata` | Video metadata extraction, location enrichment, catalogue model and storage | [Video metadata](video_metadata/dev.readme.md) |
+| `src\video_search` | Catalogue search: place/date filters, keywords and sqlite-vec semantic ranking | [Video search](video_search/dev.readme.md) |
 | `src\sampled_captioner` | Frame sampling and injectable vision backend | [Captioner](sampled_captioner/dev.readme.md) |
 | `src\itinerary` | Typed itineraries, generated-HTML loading/rendering, sourced enrichment and capture matching | [Itineraries](itinerary/dev.readme.md) |
+| `src\timeline` | OpenTimelineIO edit timelines built from shot plans | [Timeline](timeline/dev.readme.md) |
 | `src\utils` | Shared configuration, paths, media helpers, logging and metrics | [Utilities](utils/dev.readme.md) |
 | `src\<module>\tests` | Deterministic unit tests for that module | [Validation](#validation) |
 | `src\integration_tests` | Opt-in real media/GPU/dataset checks and tracked fixtures | [Validation](#validation) |
 | `config` | Tracked presets/settings and ignored machine-local overrides | [Configuration](configuration.md) |
 | `data` | Ignored generated output and diagnostics | [Configuration](configuration.md) |
-| `scripts` | Explicit one-shot metadata/hash diagnostics | [Catalogue development](tools/dev.readme.md) |
+| `scripts` | Explicit one-shot metadata/hash diagnostics | [Catalogue development](video_metadata/dev.readme.md) |
 | `docs`, `.github`, `.vscode` | Documentation, agent resources, editor configuration | [Agent tooling](agents/README.md) |
 
 This is a single-language repository. Do not introduce a `src\python` layer.
-`tools` contains application functionality despite its historical name; only
-its one-shot diagnostic scripts belong under `scripts`.
+One-shot metadata diagnostic scripts belong under `scripts`, outside `src\video_metadata`.
 
 ## Setup and configuration
 
@@ -123,7 +124,7 @@ python -m pip install --no-deps -e .
 
 `pyproject.toml` defines `thea`, `thea-index` and optional-server `thea-mcp`, reads common runtime requirements,
 and configures default unit-test discovery. Package names remain unchanged.
-Module invocation (`python -m main`, `python -m tools.walkdir`) also works after
+Module invocation (`python -m main`, `python -m video_metadata.walkdir`) also works after
 installation. No source file injects itself into `sys.path`.
 The MCP SDK is an optional dependency; see [MCP setup](mcp/README.md).
 
@@ -142,7 +143,7 @@ the structural migration.
 python -m pytest -q
 python -m ruff check src scripts
 python -m main --help
-python -m tools.walkdir --help
+python -m video_metadata.walkdir --help
 ```
 
 Default pytest collection targets only colocated module tests. Integration

@@ -42,11 +42,13 @@ CLI invocation when developing inside Thea.
   Reload an existing server process after code changes before applying migration.
 - Import old catalogues: `importindex({"paths": ["E:\\Thea\\old.sqlite3"]})`.
   Sources remain untouched; retain them until the merge is verified.
-- Search: `search({"query": "drone footage in Arunachal for nature", "limit": 10})`.
-  Return the ranked paths and descriptions; do not claim metadata-only matches
-  are visually verified. No custom SQL/client-side selection loop is needed.
-  Results include all retained fields and array-valued `tags`; `score` and
-  `exists` are computed, never stored. Search is read-only.
+- Search: `search({"query": "kayaking in ningbinh", "limit": 10})`, optionally with
+  `country`, `place`, `date_from`, `date_to` (YYYY-MM-DD). Thea ranks by meaning
+  and keywords over stored descriptions/tags/places; pass the user's words as
+  the query. Return the ranked paths and descriptions; do not claim matches
+  are visually verified. Results include all retained fields, array-valued
+  `tags`, computed `score`, `matches` and `exists`. If `semantic.status` is
+  `unavailable`, report its `reason` (usually the missing `search` extra).
 - Extract itinerary: `extractitinerary({"path": "C:\\trips\\trip.html"})`.
   Reads the embedded class data from Thea-generated HTML/HTM and returns the
   structured itinerary. No model, network access or output file. Source

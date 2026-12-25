@@ -35,7 +35,7 @@ class MediaCapture:
         A supplied timezone resolves offset-free recording times. DST fold
         comparison identifies wall times that need a more specific UTC offset.
         """
-        from tools.catalogue import indexed_videos
+        from video_metadata.catalogue import indexed_videos
 
         video = indexed_videos(path)[0]
         raw_time = video.creation_time

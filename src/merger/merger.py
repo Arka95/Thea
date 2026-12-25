@@ -8,7 +8,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from tools.video_meta_strategy import run_ffprobe
+from video_metadata.video_meta_strategy import run_ffprobe
 from utils.ffmpeg import get_ffmpeg_exe
 from utils.metrics import track
 

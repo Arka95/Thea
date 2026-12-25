@@ -8,8 +8,8 @@ import pytest
 import main
 from cli import commands
 from sampled_captioner import CaptionResult, SampledContactSheet
-from tools.models.video import Video
-from tools.storage.sqlite_store import SQLiteStore
+from video_metadata.models.video import Video
+from video_metadata.storage.sqlite_store import SQLiteStore
 
 
 @pytest.mark.parametrize(
@@ -180,8 +180,8 @@ def test_caption_requires_model_in_cli():
 
 
 def test_caption_uses_indexed_locale_and_saves_description(tmp_path, monkeypatch, catalogue_path):
-    from tools.storage.sqlite_store import SQLiteStore
-    from tools.walkdir import build_video
+    from video_metadata.storage.sqlite_store import SQLiteStore
+    from video_metadata.walkdir import build_video
 
     source = tmp_path / "source.mp4"
     source.write_bytes(b"fake video")
@@ -210,8 +210,8 @@ def test_caption_uses_indexed_locale_and_saves_description(tmp_path, monkeypatch
 def test_directory_caption_persists_success_and_retains_description_on_failure(
     tmp_path, monkeypatch, catalogue_path
 ):
-    from tools.storage.sqlite_store import SQLiteStore
-    from tools.walkdir import build_video
+    from video_metadata.storage.sqlite_store import SQLiteStore
+    from video_metadata.walkdir import build_video
 
     root = tmp_path / "footage"
     root.mkdir()
@@ -248,8 +248,8 @@ def test_directory_caption_persists_success_and_retains_description_on_failure(
 def test_caption_detects_source_changes_without_persisting_filesystem_timestamps(
     tmp_path, monkeypatch, catalogue_path
 ):
-    from tools.storage.sqlite_store import SQLiteStore
-    from tools.walkdir import build_video
+    from video_metadata.storage.sqlite_store import SQLiteStore
+    from video_metadata.walkdir import build_video
 
     source = tmp_path / "clip.mp4"
     source.write_bytes(b"original footage")
@@ -313,7 +313,7 @@ def test_pipeline_respects_explicit_output_directory(tmp_path, monkeypatch):
 
 
 def test_index_api_implies_probe_and_populates_metadata(tmp_path, monkeypatch, capsys):
-    from tools import walkdir
+    from video_metadata import walkdir
 
     source = tmp_path / "clip.mp4"
     source.write_bytes(b"synthetic footage")

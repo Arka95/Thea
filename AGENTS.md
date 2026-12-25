@@ -15,7 +15,7 @@ supplement it; they do not override it. Default to RAPID_DEVELOPMENT.
 - Keep docs under `docs`, with root README backlinks. Maintain scoped
   `README.md`/`dev.readme.md` module guides, `docs\analysis.md` decisions, and
   `docs\todo` follow-ups; keep the root README short and linked.
-- Use the editable installation and existing imports (`merger`, `tools`,
+- Use the editable installation and existing imports (`merger`, `video_metadata`,
   `utils`, etc.). Do not add per-file `sys.path` edits or language directories.
 - Preserve existing user edits and source videos. Structure changes do not
   authorize changing processing defaults, candidate data, or output contents.

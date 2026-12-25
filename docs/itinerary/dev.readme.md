@@ -186,7 +186,7 @@ Caption adapters load HTML once and pass the typed trip to the core captioner.
 Explicit start-date/timezone overrides may fill missing values; conflicts fail
 before sampling. Itinerary-assisted batches select existing SQLite members and
 reuse their identity/locale. Catalogue fallback timestamps or approximate GPS
-remain subject to the [catalogue metadata contract](../tools/README.md#stored-metadata).
+remain subject to the [catalogue metadata contract](../video_metadata/README.md#stored-metadata).
 
 ## Validation
 

@@ -11,12 +11,15 @@ dynamic = ["dependencies"]
 
 [project.scripts]
 thea = "main:main"
-thea-index = "tools.walkdir:main"
+thea-index = "video_metadata.walkdir:main"
 thea-mcp = "cli.mcp:main"
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.0,<3"]
 itinerary = ["tzdata>=2025.1"]
+timeline = ["opentimelineio>=0.18,<0.19"]
+# Semantic search; CPU ONNX build. The ~90 MB text model downloads on first search.
+search = ["onnxruntime>=1.20", "tokenizers>=0.20,<1", "sqlite-vec>=0.1.6,<0.2"]
 
 [tool.setuptools.package-data]
 itinerary = ["templates/*.html", "templates/*.css"]
@@ -45,8 +48,10 @@ testpaths = [
     "src/itinerary/tests",
     "src/motion_assessment/tests",
     "src/sampled_captioner/tests",
-    "src/tools/tests",
+    "src/timeline/tests",
+    "src/video_metadata/tests",
     "src/utils/tests",
+    "src/video_search/tests",
 ]
 pythonpath = ["src"]
 addopts = "--import-mode=importlib"

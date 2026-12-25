@@ -7,7 +7,7 @@
 `src\cropandpan` owns frame geometry, ratio fitting, linear crop expressions and
 the four public Python APIs. All application modules now live under `src`;
 their existing import names remain available through editable installation.
-Reuse `tools.video_meta_strategy.run_ffprobe`, `utils.ffmpeg.get_ffmpeg_exe`,
+Reuse `video_metadata.video_meta_strategy.run_ffprobe`, `utils.ffmpeg.get_ffmpeg_exe`,
 `utils.settings` data-directory resolution and `utils.metrics.track`.
 No new dependency, GPU detection or background service is required.
 `src\cli\commands.py` exposes these functions without duplicating geometry.

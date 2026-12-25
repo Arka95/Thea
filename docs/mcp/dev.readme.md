@@ -5,7 +5,7 @@
 `src\main.py` owns argument parsing and `run_command`, the shared dispatcher.
 `src\cli\commands.py` adapts crop/pan, caption, indexing, import and search APIs; existing
 processing handlers now also return structured results without removing CLI
-logging. `tools.walkdir.index_videos` provides the quiet indexing API used by both
+logging. `video_metadata.walkdir.index_videos` provides the quiet indexing API used by both
 interfaces; `thea-index` retains its existing console summary.
 
 `src\itinerary\operations.py` owns the four itinerary adapters; their arguments
@@ -31,7 +31,7 @@ and positive sampling/timeout settings before invoking the sampler or endpoint.
 API keys are read at the interface boundary from the named environment variable
 and are not included in results.
 Caption directory batching is owned by the adapter; it persists each successful
-description before proceeding. `tools.catalogue` supplies the shared path,
+description before proceeding. `video_metadata.catalogue` supplies the shared path,
 metadata merge, locale enrichment, read-only legacy import and ranked search.
 No operational Python client script is needed to batch or query the catalogue.
 
@@ -41,9 +41,9 @@ but ignored. Other existing defaults, aliases and Python APIs are retained.
 ## Validation
 
 ```powershell
-python -m pytest src\cli\tests src\tools\tests\test_walkdir.py src\cropandpan\tests src\sampled_captioner\tests -q
-python -m black --check src\main.py src\cli src\tools\walkdir.py mcp_server.py
-python -m ruff check src\main.py src\cli src\tools\walkdir.py mcp_server.py
+python -m pytest src\cli\tests src\video_metadata\tests\test_walkdir.py src\cropandpan\tests src\sampled_captioner\tests -q
+python -m black --check src\main.py src\cli src\video_metadata\walkdir.py mcp_server.py
+python -m ruff check src\main.py src\cli src\video_metadata\walkdir.py mcp_server.py
 ```
 
 Unit tests fake media APIs and endpoints. MCP tests use the SDK's in-process

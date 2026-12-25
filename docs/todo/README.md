@@ -12,6 +12,8 @@
 | Isolated downscaler/slicer coverage | Current suites use real media; add focused mocked units alongside a requested behavior change, not by moving real integrations into unit collection |
 | Historical roadmap reconciliation | [Optimization](optimize.todo.md) and [packaging](productionize.todo.md) are historical proposals, not verified current feature lists or measured gains |
 | Media-derived itinerary reconstruction | Future design: infer/reconcile stops from image/video recording observations, retaining provenance, uncertainty and review. Reuse [typed itinerary services](../itinerary/dev.readme.md); no reconstruction command is currently implemented |
+| Calling-agent search assistance | Placeholder. [Search](../video_search/README.md) ranks independently today. Later, an MCP client could pass its own query rewriting or vocabulary mapping (for example, listing stored tags/places first); keep Thea's own ranking as the default |
+| Visual embeddings during metadata extraction | Future preprocessing step: embed sampled frames with an image-text model (for example SigLIP 2, ONNX) when indexing/captioning, store vectors per video segment, and let search match query text to footage that has no description. Search must keep reading only stored data, never video files |
 
 ## Structural migration acceptance
 

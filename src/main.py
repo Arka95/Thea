@@ -52,7 +52,7 @@ from merger import merge_videos, read_video_manifest
 from motion_assessment.analyzer import compute_motion_scores, detect_stable_windows
 from motion_assessment.assessment import MotionAssessment
 from slicer.slicer import slice_video
-from tools.walkdir import add_index_arguments
+from video_metadata.walkdir import add_index_arguments
 from utils.config_loader import list_presets, load_config_file, load_preset
 from utils.hardware import detect_hardware
 from utils.metrics import log_default_metrics, reset_default_collector, track
@@ -688,11 +688,17 @@ Examples:
         "importindex", help="Merge old catalogues into the shared video index"
     )
     p.add_argument("paths", nargs="+", help="Read-only source SQLite catalogue files")
-    p = subparsers.add_parser("search", help="Search indexed descriptions and video metadata")
+    p = subparsers.add_parser(
+        "search", help="Search indexed videos by place, date, description, tags and file names"
+    )
     p.add_argument(
-        "query", help="Descriptive search, for example: drone footage in Arunachal for nature"
+        "query", help="Descriptive search, for example: kayaking in Ninh Binh"
     )
     p.add_argument("--limit", type=int, default=20, help="Maximum results, from 1 to 100")
+    p.add_argument("--country", help="Only videos indexed in this country")
+    p.add_argument("--place", help="Only videos whose country, state, tags or folders name this place")
+    p.add_argument("--date-from", help="Only videos recorded on or after YYYY-MM-DD")
+    p.add_argument("--date-to", help="Only videos recorded on or before YYYY-MM-DD")
     return parser
 
 

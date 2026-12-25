@@ -2,7 +2,7 @@ r"""
 scripts/benchmark_hash.py — one-shot benchmark (NOT part of the application).
 
 Answers a single design question: can the fast *partial signature* used by
-:func:`tools.models.video.compute_content_hash` shrink its head/tail window from
+:func:`video_metadata.models.video.compute_content_hash` shrink its head/tail window from
 1 MiB to 256 KiB without losing de-duplication accuracy — and how much faster is
 it on real files?
 

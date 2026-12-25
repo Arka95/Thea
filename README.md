@@ -44,7 +44,7 @@ and `pipeline`. These four commands accept `--preset NAME` (default:
 | `thea matchitinerary PATH --itinerary JSON` | Match indexed video time/coordinates to planned context | `--capture-timezone`; requires prior indexing |
 | `thea index [ROOT] [LIMIT]` / `thea-index [ROOT] [LIMIT]` | Recursively index files and embedded video metadata | `--report-path NEW.json`, `--no-probe`, `--geocode`, `--infer-loc` |
 | `thea importindex DB [DB ...]` | Merge legacy catalogues without modifying source databases | Destination is always configured `data_dir\video-index.sqlite3` |
-| `thea search QUERY` | Rank video paths using descriptions and locale/device/path metadata | `--limit N` (default: 20; maximum: 100) |
+| `thea search QUERY` | Find indexed videos by meaning, keywords, places and dates; [video search](docs/video_search/README.md) | `--limit N` (default: 20; maximum: 100), `--country`, `--place`, `--date-from`, `--date-to` |
 
 Pan accepts a complete pixel-dimension pair or ratio pair, not both. Coordinates
 refer to the crop's top-left. Without horizontal travel it pans vertically.
@@ -79,11 +79,11 @@ saved, skipped and duplicate paths from the whole database's distinct contents.
 `--report-path` exports all discovered paths, outcomes and per-folder counts
 without overwriting an existing report. Embedded metadata probing is enabled by
 default; `--no-probe` skips it. `--geocode` and `--infer-loc` require probing;
-see [indexing](docs/tools/README.md) for audit and location behavior.
+see [indexing](docs/video_metadata/README.md) for audit and location behavior.
 The lean catalogue stores one `creation_time` (embedded recording time first,
 filesystem creation time fallback), user-managed array `tags`, and only selected
 organizing metadata. Retired technical columns are migrated away automatically;
-see the [stored metadata contract](docs/tools/README.md#stored-metadata).
+see the [stored metadata contract](docs/video_metadata/README.md#stored-metadata).
 
 ### Examples
 
@@ -107,7 +107,7 @@ thea importindex "E:\Thea\old-index.sqlite3"
 thea search "drone footage in Arunachal for nature" --limit 10
 ```
 
-`python -m main` is equivalent to `thea`; `python -m tools.walkdir` is equivalent
+`python -m main` is equivalent to `thea`; `python -m video_metadata.walkdir` is equivalent
 to `thea-index`. Python package names are preserved. The old
 root `main.py` moved to `src\main.py`; update launchers from `python main.py` to
 `python -m main` after editable installation.
@@ -143,9 +143,11 @@ connections are unchanged. Usage guidance lives in
 | [Slicer](docs/slicer/README.md) | [Development](docs/slicer/dev.readme.md) | Stable-window clip extraction |
 | [Merger](docs/merger/README.md) | [Development](docs/merger/dev.readme.md) | Ordered stream-copy concatenation |
 | [Crop and pan](docs/cropandpan/README.md) | [Development](docs/cropandpan/dev.readme.md) | Validated crop, ratio fitting, and linear panning |
-| [Video catalogue](docs/tools/README.md) | [Development](docs/tools/dev.readme.md) | Metadata, storage, search, geocoding, and indexing |
+| [Video metadata](docs/video_metadata/README.md) | [Development](docs/video_metadata/dev.readme.md) | Metadata extraction, location, storage, and indexing |
 | [Sampled captioner](docs/sampled_captioner/README.md) | [Development](docs/sampled_captioner/dev.readme.md) | Contact-sheet sampling and optional vision backend |
 | [Itineraries](docs/itinerary/README.md) | [Development](docs/itinerary/dev.readme.md) | Generated-HTML loading, rendering, sourced enrichment and caption context matching |
+| [Timeline](docs/timeline/README.md) | [Development](docs/timeline/dev.readme.md) | OpenTimelineIO edit timelines and the annotated template |
+| [Video search](docs/video_search/README.md) | [Development](docs/video_search/dev.readme.md) | Search indexed videos by meaning, keywords, places and dates |
 | [MCP commands](docs/mcp/README.md) | [Development](docs/mcp/dev.readme.md) | Stdio server, matching CLI tools, structured results, and client configuration |
 | [Shared utilities](docs/utils/README.md) | [Development](docs/utils/dev.readme.md) | Paths, configuration, FFmpeg discovery, logging, and metrics |
 | [Agent tooling](docs/agents/README.md) | [Agent instructions](AGENTS.md) | Instruction precedence, skills, prompts, and external MCP clients |

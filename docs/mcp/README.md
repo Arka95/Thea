@@ -61,7 +61,7 @@ is reserved for MCP. Filesystem paths refer to the server's machine.
 | `matchitinerary` | `thea matchitinerary PATH --itinerary HTML` | `path`, `itinerary`, `capture_timezone` |
 | `index` | `thea index` / `thea-index` | `root`, `limit`, `report_path`, `probe`, `geocode`, `infer_loc` |
 | `importindex` | `thea importindex DB [DB ...]` | `paths` |
-| `search` | `thea search QUERY` | `query`, `limit` |
+| `search` | `thea search QUERY` | `query`, `limit`, `country`, `place`, `date_from`, `date_to` |
 
 For CLI-backed tools, hyphens become underscores in MCP parameter names.
 `enrichitinerary` instead prepares data/instructions for the calling assistant;
@@ -160,18 +160,19 @@ as prompt context. Folder-derived locale remains approximate. A directory
 Call tool `search` with:
 
 ```json
-{"query": "drone footage in Arunachal for nature", "limit": 10}
+{"query": "kayaking in ningbinh", "limit": 10}
 ```
 
 Results contain every retained record field, including array-valued `tags` and
-the single `creation_time`, plus computed `score` and `exists`;
-no symlink privileges are needed. Relevance comes from indexed text/metadata,
-not new visual inference. `importindex({"paths": ["E:\\Thea\\old.sqlite3"]})`
+the single `creation_time`, plus computed `score`, `matches` and `exists`;
+no symlink privileges are needed. Thea ranks results itself by meaning and
+keywords over stored descriptions, tags and places, so the client only passes
+the query; see [video search](../video_search/README.md). `importindex({"paths": ["E:\\Thea\\old.sqlite3"]})`
 merges a legacy store read-only into the canonical destination.
 Writable catalogue tools migrate retired technical/provenance/timestamp columns
 automatically; the `index` result's `schema` reports physical columns, removals
 and counts before indexing. Search remains read-only. See the
-[stored metadata contract](../tools/README.md#stored-metadata).
+[stored metadata contract](../video_metadata/README.md#stored-metadata).
 
 ## Results and failures
 
@@ -184,7 +185,7 @@ Index returns save-attempt/distinct counts and up to eight sample records.
 Its `scan` separates current-run discovery, skips, duplicate signatures,
 per-folder counts and scan/read errors from the whole catalogue's distinct
 contents. Pass `report_path` for a new JSON containing every discovered path
-and all errors; see [count audits](../tools/README.md#count-audits).
+and all errors; see [count audits](../video_metadata/README.md#count-audits).
 
 Check `is_error` before using a result. Expected path/argument errors provide
 actionable messages. Existing processing behavior, including legacy output

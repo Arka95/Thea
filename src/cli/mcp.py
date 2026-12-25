@@ -259,8 +259,21 @@ def create_server():
         return run("importindex", **locals())
 
     @server.tool()
-    def search(query: str, limit: int = 20) -> dict[str, Any]:
-        """Find ranked video paths using descriptions and locale/device/path metadata. CLI: thea search QUERY."""
+    def search(
+        query: str,
+        limit: int = 20,
+        country: str | None = None,
+        place: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+    ) -> dict[str, Any]:
+        """Find indexed videos by place, date and stored descriptions, tags and file names.
+
+        Place names in the query (for example "kayaking in Ninh Binh") filter by indexed
+        country/state; other words must all match catalogue text. Search reads only the
+        catalogue, so rephrase with words the stored descriptions or tags would use.
+        Dates are YYYY-MM-DD. CLI: thea search QUERY.
+        """
         return run("search", **locals())
 
     return server

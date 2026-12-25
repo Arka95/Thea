@@ -4,7 +4,7 @@
 
 `src\merger\merger.py` owns manifest parsing, stream-compatibility checks,
 temporary concat inputs, FFmpeg execution, output validation and exclusive
-publication. It reuses probing from `tools.video_meta_strategy` and executable
+publication. It reuses probing from `video_metadata.video_meta_strategy` and executable
 discovery/metrics from `utils`.
 
 The CLI chooses a default data-root destination; the Python API receives its

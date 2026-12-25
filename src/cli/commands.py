@@ -13,13 +13,12 @@ from sampled_captioner import (
     OpenAICompatibleVisionBackend,
     SampledCaptioner,
 )
-from tools.catalogue import (
+from video_metadata.catalogue import (
     import_catalogues,
     indexed_videos,
     save_description,
-    search_catalogue,
 )
-from tools.walkdir import index_videos
+from video_metadata.walkdir import index_videos
 from utils.metrics import track
 from utils.settings import (
     get_catalogue_path,
@@ -184,8 +183,17 @@ def cmd_importindex(args, config):
 
 
 def cmd_search(args, config):
-    """Return bounded ranked video results from the configured catalogue."""
-    return search_catalogue(args.query, args.limit)
+    """Return ranked videos from the configured catalogue."""
+    from video_search.search import search_videos
+
+    return search_videos(
+        args.query,
+        args.limit,
+        country=args.country,
+        place=args.place,
+        date_from=args.date_from,
+        date_to=args.date_to,
+    )
 
 
 def print_result(result):

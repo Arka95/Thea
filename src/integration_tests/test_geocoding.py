@@ -2,7 +2,7 @@
 
 import pytest
 
-from tools.geocoding import (
+from video_metadata.geocoding import (
     OfflinePlaceGazetteer,
     OfflineReverseGeocoder,
     default_gazetteer,

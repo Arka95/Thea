@@ -118,7 +118,7 @@ def test_core_itinerary_caption_requires_indexed_video_before_sampling(tmp_path,
     from itinerary import Itinerary
 
     monkeypatch.setattr(
-        "tools.catalogue.get_catalogue_path", lambda: str(tmp_path / "missing.sqlite3")
+        "video_metadata.catalogue.get_catalogue_path", lambda: str(tmp_path / "missing.sqlite3")
     )
     sample = Mock()
     monkeypatch.setattr("sampled_captioner.captioner.create_contact_sheet", sample)

@@ -5,6 +5,6 @@ scipy
 imageio-ffmpeg
 # ffprobe for metadata extraction and merge compatibility checks.
 static-ffmpeg
-# Offline reverse geocoding (lat/lon -> country) for tools/geocoding.py.
+# Offline reverse geocoding (lat/lon -> country) for video_metadata/geocoding.py.
 reverse_geocoder
 pycountry
