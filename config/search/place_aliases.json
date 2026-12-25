@@ -1,0 +1,11 @@
+{
+  "_comment": "Extra place spellings for search. Keys and values are compared without accents, case, spaces or punctuation; each alias maps to the name stored by indexing.",
+  "aliases": {
+    "Ningbinh": "Ninh Binh",
+    "Saigon": "Ho Chi Minh",
+    "Ho Chi Minh City": "Ho Chi Minh",
+    "Halong": "Ha Long",
+    "Halong Bay": "Ha Long Bay",
+    "Korea": "South Korea"
+  }
+}

@@ -8,3 +8,7 @@ mypy
 bandit
 memory-profiler
 static-ffmpeg
+# Timeline module tests; runtime users install the `timeline` extra.
+opentimelineio>=0.18,<0.19
+# Search vector index for video_search tests; runtime users install the `search` extra.
+sqlite-vec>=0.1.6,<0.2
